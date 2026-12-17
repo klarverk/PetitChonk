@@ -116,7 +116,8 @@ void Mistral4::load_geometry() {
     clamp_shexp_ = clamp_exp_;
     gelu_ = false;
     // the routed experts' down input can leave a half's range (the reference rescales it, llama-graph.cpp:2584):
-    // a prompt batch's products and a few tokens' both go through guard_half_sums(), which is exact
+    // a few tokens' products go through guard_half_sums(), which is exact, and a prompt batch's do too where Mmq
+    // keeps half sums (the llama.cpp MMQ build); upstream's own (mmq_own.cu) scales each row itself
     half_sum_guard_ = true;
     guard_expert_down_ = true;
     // STRATA_MISTRAL4_GUARD=0, for the guard's own test only: both guards off, to show what they protect from

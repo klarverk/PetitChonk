@@ -18310,6 +18310,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
                             swiglu_clamp_rows(gu_ + (size_t) r0 * ff2, hx_ + (size_t) r0 * ff, n_ff_exp_, rows, limit,
                                               st_, &er);
                         if (guard) guard_half_sums(hx_ + (size_t) r0 * ff, ff, n_ff_exp_, rows, hf_ + r0, st_);
+                        if (guard) guard_note(il, hf_ + r0, rows, "staged");
                         Mmq::quantize(hx_ + (size_t) r0 * ff, nullptr, mq2_, dt, ff, ff, rows, st_);
                     }
                 }
@@ -18649,7 +18650,12 @@ void Engine::moe_rows(Layer& L, int il, int n) {
             share_[size] = std::clamp(0.5 * share_[size] + 0.5 * g / (c + g), 0.05, 0.95);
         }
     }
-    if (opt_.dump) dbg("ffn_moe_down", il, dx_, rr * n_embd_, "a token's experts in its order (the card's)");
+#if defined(STRATA_GPU_SYCL)
+    if (opt_.dump && !dxh)   // with dxh, dx_ holds the products' halves: not dumped
+#else
+    if (opt_.dump)
+#endif
+        dbg("ffn_moe_down", il, dx_, rr * n_embd_, "a token's experts in its order (the card's)");
 #if defined(STRATA_GPU_SYCL)
     if (dxh) moe_sum_half(dx_, d_w, fo_, n_embd_, n_used_, n, st_);
     else
