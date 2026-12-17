@@ -5021,7 +5021,9 @@ std::unique_ptr<Engine> Engine::open(const Options& given) {
         if (qwen4) return std::make_unique<Qwen4>();
 #if !defined(STRATA_GPU_METAL)
         if (name == "laguna") return std::make_unique<Laguna>();
-        if (name == "mistral4") return std::make_unique<Mistral4>();   // the Metal build does not compile mistral4.cpp
+#if !defined(STRATA_GPU_SYCL)   // mistral4.cpp is built for CUDA and HIP only (strata_poly.cmake)
+        if (name == "mistral4") return std::make_unique<Mistral4>();
+#endif
 #endif
         throw std::runtime_error(o.model + " is a '" + name + "' model, which this engine does not run");
     };

@@ -8276,6 +8276,45 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DUMP_DIR",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/poly/engine.cpp",
+     "line": 10115,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/src/poly/engine.cpp",
+     "line": 11816,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "research",
+   "owner": "poly",
+   "note": "Petit Chonk, with --dump-layers: every dumped stage's values too, a file a call and a line of index.tsv (dbg()); the prompt batch keeps its own calls (alloc()). What the mistral4 one-block check reads.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DUMP_FIRST_LOGITS",
    "backends": [
     "cuda-hip",
@@ -14438,6 +14477,39 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "Volta (sm_70) only: the token-split hyper-connection read (a warp per row and token); fused_gr_check compares it bit for bit with the default read at 1-8 tokens and keeps the default read on a card where it differs.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_GUARD_LOG",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/poly/engine.cpp",
+     "line": 11721,
+     "backend": "cuda-hip",
+     "fn": "env"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "research",
+   "owner": "poly",
+   "note": "Petit Chonk, mistral4 only (checked_dumps()): a JSON line for each guard_half_sums() of the routed experts' down input (guard_note()); the layers are not replayed as CUDA graphs while it is on.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -21469,6 +21541,72 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_LOGITS_ALL_ROWS",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/poly/engine.cpp",
+     "line": 11720,
+     "backend": "cuda-hip",
+     "fn": "env"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "research",
+   "owner": "poly",
+   "note": "Petit Chonk, with STRATA_LOGITS_DIR: =1 writes every prompt row's logits too (dump_rows()).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_LOGITS_DIR",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/poly/engine.cpp",
+     "line": 11719,
+     "backend": "cuda-hip",
+     "fn": "env"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "research",
+   "owner": "poly",
+   "note": "Petit Chonk, mistral4 only (checked_dumps()): every row of logits the engine computes into DIR/logits.f32 and logits.jsonl, for the comparison with the reference. Refused with --window > 1, --batch, --layer-split or a draft (open_dumps()).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_LOGITS_DUMP",
    "backends": [
     "cuda-hip",
@@ -27956,6 +28094,39 @@
    "status": "opt-in",
    "owner": "sycl/program",
    "note": "[auto] documented for users (docs/INTEL.md:134), 3 more",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_MISTRAL4_GUARD",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/poly/mistral4.cpp",
+     "line": 123,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "research",
+   "owner": "poly",
+   "note": "Petit Chonk, a test only: =0 turns both of Mistral Small 4's down-input guards off, to show what they protect from (mistral4.cpp).",
    "retire_after": "",
    "retired_in": ""
   },

@@ -124,6 +124,10 @@ void Mistral4::load_geometry() {
         half_sum_guard_ = guard_expert_down_ = false;
         std::fprintf(stderr, "mistral4: STRATA_MISTRAL4_GUARD=0: the down input's guards are off (a test only)\n");
     }
+    // --defer-rank's late experts (Engine::moe_defer()) go without the down guard: not checked for this model
+    if (guard_expert_down_ && opt_.defer_rank >= 0)
+        throw std::runtime_error("--defer-rank is not checked for mistral4 models (their routed experts' down "
+                                 "guard is not on its path)");
 }
 
 void Mistral4::load_layer(int il) {
