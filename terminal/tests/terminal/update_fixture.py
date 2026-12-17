@@ -4,7 +4,6 @@ supports Range requests and can cut a transfer short. Nothing here touches the n
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import platform
@@ -77,7 +76,7 @@ def cuda_pc(case):
 
 def build_package(parent: Path, version: str, *, engine_source: str = GOOD_ENGINE, key: dict | None = None,
                   backend: str | None = None, variant: str | None = None, build_id: str | None = None,
-                  archs: tuple[str, ...] | None = None, min_driver=None, padding: int = 0) -> Path:
+                  archs: tuple[str, ...] | None = None, min_driver=None, padding: int = 0, shape: str = "") -> Path:
     """A schema-2 package made by the real packager (a stub engine behind a manifest-declared entrypoint). `padding` bytes of
     an incompressible 'library' make the archive big enough for a transfer to be cut part-way. The family defaults to what
     this machine takes (`local_family()`); a test that is about another family says so, and `cuda_pc` names the platform it is for."""
@@ -90,11 +89,11 @@ def build_package(parent: Path, version: str, *, engine_source: str = GOOD_ENGIN
     src.mkdir(parents=True)
     (src / "engine_main.py").write_text(engine_source, encoding="utf-8")
     if WINDOWS:
-        entry = "strata.cmd"
+        entry = "strata-hy4.cmd" if shape == "hy4" else "strata.cmd"
         (src / entry).write_bytes(f'@echo off\r\n"{sys.executable}" "%~dp0engine_main.py" %*\r\n'.encode())
         library = "cudart64_13.dll" if backend == "cuda" else family["library"]
     else:
-        entry = "strata"
+        entry = "strata-hy4" if shape == "hy4" else "strata"
         (src / entry).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/engine_main.py" "$@"\n')
         (src / entry).chmod(0o755)
         library = "libcudart.so.13" if backend == "cuda" else family["library"]
@@ -108,30 +107,10 @@ def build_package(parent: Path, version: str, *, engine_source: str = GOOD_ENGIN
     out.mkdir(parents=True, exist_ok=True)
     folder = package_engine.build(src, backend, version, components.host_platform(), out, entry=entry, archs=tuple(archs),
                                   min_driver=min_driver, build_id=build_id or f"stub-{version}",
-                                  variant=variant, include=["engine_main.py"])
+                                  variant=variant, include=["engine_main.py"], shape=shape)
     if key is not None:
         feed_tool.sign_package(folder, key)
     return folder
-
-
-def minisign_pair() -> tuple[str, bytes]:
-    """(Tauri-style public key value, 32-byte seed): a TEST minisign key, ED25519 with the BLAKE2b-prehash 'ED' mode."""
-    seed = os.urandom(32)
-    public = signing.public_from_seed(seed)
-    key_id = os.urandom(8)
-    text = "untrusted comment: minisign public key: TEST\n" + base64.b64encode(b"Ed" + key_id + public).decode() + "\n"
-    return base64.b64encode(text.encode()).decode(), key_id + seed
-
-
-def minisign_sign(blob: bytes, key_id_and_seed: bytes, comment: str = "timestamp:1") -> str:
-    key_id, seed = key_id_and_seed[:8], key_id_and_seed[8:]
-    digest = hashlib.blake2b(blob, digest_size=64).digest()
-    sig = signing.sign_raw(seed, digest)
-    trusted = comment.encode()
-    global_sig = signing.sign_raw(seed, sig + trusted)
-    text = ("untrusted comment: signature from minisign secret key\n" + base64.b64encode(b"ED" + key_id + sig).decode() + "\n"
-            f"trusted comment: {comment}\n" + base64.b64encode(global_sig).decode() + "\n")
-    return base64.b64encode(text.encode()).decode()
 
 
 class FeedServer:

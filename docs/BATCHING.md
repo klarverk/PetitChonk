@@ -20,8 +20,10 @@ same server): its numbers, what a slot costs and where setup recommends it are i
 ## The strata-poly models
 
 `"parallel": N` in the model's config (`strata-<model>.json`), or `--parallel N` when you run setup, works for
-GLM 5.3 Flash, DeepSeek V4 Flash, LFM2.5, Flint, Qwen3.6, Ornith 1.5, Gemma 4, Tiel Coder and MiniCPM-V too, up to
-8. The server drives it the way it drives the Strata project's engine (below), with the same lines:
+GLM 5.3 Flash, DeepSeek V4 Flash, LFM2.5, Flint, Qwen3.6, Ornith 1.5, Gemma 4, Tiel Coder, MiniCPM-V and Inkling 2
+Mini (not on a Mac yet) too, up to 8. For Inkling 2 Mini, `--tail-skip` (in setup's small-card flags) is decided over all the chats
+writing at once, so with it a chat's answer can differ from the same request alone; each slot also keeps its window
+rings from the start (about 320 MiB at fp16), which the expert cache gives up. The server drives it the way it drives the Strata project's engine (below), with the same lines:
 
 - A request alone writes on its own and guesses ahead as always, so one user sees no change.
 - When a second one comes, the first goes on in a batch slot from where it was, nothing read again, and the two
@@ -53,7 +55,7 @@ together, and says for each how many tokens came out the same. To compare token 
 fixed and leave guesses and the tail skip out: `--expert-swaps 0 --cpu-share 0 --window 1 --tail-skip 0`. The
 check gives the attention caches their VRAM at load (`--kv-whole`): otherwise the sequences growing together take
 VRAM from the expert cache, an expert that moves to the CPU rounds differently, and long prompts part for that
-reason alone ([issue 55](https://github.com/VecSzn/PolyStrata/issues/55)). On the
+reason alone ([issue 55](https://github.com/simplexai-labs/PolyStrata/issues/55)). On the
 laptop every token matched for Qwen3.6, Gemma 4 and LFM2.5 with 2 to 4 sequences and prompts of 19 to 3,000 tokens,
 and on the RTX 5090 for Qwen3.6, MiniCPM-V, LFM2.5, DeepSeek V4 Flash and GLM 5.3 Flash with 3 sequences after
 prompts of 64 and 3,000 tokens, and for Flint after prompts of 15 and 3,000 tokens, with every expert on the card
@@ -779,6 +781,12 @@ params, so the graph captured per row layout stays valid):
 
 Both are off by default; off, the engine runs the same launches as before. On, the arithmetic per row is the same:
 4 concurrent prompts at temperature 0 gave the same bytes as without them, with `--batch 4` and `--batch 8`.
+With either one on, the engine log says which at start-up (once per stage of a layer split), and whether the KV
+streams, in which case attention keeps one launch per row and only the GDN switch acts:
+
+```
+strata verify: batch rows in one launch: attention on (STRATA_BATCH_ATTN_ROWS), GDN on (STRATA_BATCH_GDN_GROUPS); the KV streams (--kv-resident), so attention keeps one launch per row
+```
 
 One RTX PRO 6000 Blackwell (96 GB), IQ3_S, all 24,576 experts in VRAM, `--kv int8`, 262144 context, `--mtp`,
 `--spec 4`, through the HTTP server: C different stories sent at once, 1024 tokens each, temperature 0.7, mean of

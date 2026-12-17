@@ -18,7 +18,7 @@ from unittest import mock
 from strata_cli.launch import modelstate, settings as S
 from strata_cli.launch.catalog import Catalog
 from strata_cli.launch.runner import Runner
-from strata_control import discovery, models
+from strata_control import discovery, models, paths
 from tests.terminal.launch_support import HW_12
 
 GYRO_S = "Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf"
@@ -65,7 +65,7 @@ class GuiLayout(unittest.TestCase):
         self.env = {"LOCALAPPDATA": str(base / "local"), "XDG_DATA_HOME": str(base / "local"), "APPDATA": str(base / "roaming"),
                     "XDG_CONFIG_HOME": str(base / "config"), "USERPROFILE": str(base / "home"), "HOME": str(base / "home"),
                     "XDG_STATE_HOME": str(base / "state"), "XDG_DOCUMENTS_DIR": ""}
-        settings = Path(self.env["APPDATA"]) / "Strata" if os.name == "nt" else Path(self.env["XDG_CONFIG_HOME"]) / "strata"
+        settings = Path(self.env["APPDATA"]) / paths.APP_NAME if os.name == "nt" else Path(self.env["XDG_CONFIG_HOME"]) / paths.XDG_NAME
         self.settings_path = settings / "settings.json"
         patch = mock.patch.dict(os.environ, self.env)
         patch.start()
@@ -91,7 +91,7 @@ class GuiLayout(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.install = discovery.app_install_dir()
-        self.docs = base / "home" / "Documents" / "Strata"
+        self.docs = base / "home" / "Documents" / paths.APP_NAME
         gyro = self.docs / "Models" / "gyro-Gyro-S"
         gyro.mkdir(parents=True)
         self.gguf = gyro / GYRO_S
@@ -348,6 +348,16 @@ class NestedModelsDirs(unittest.TestCase):
 
     def test_data_dir_of_resolves_to_the_outer_data_folder(self):
         self.assertEqual(discovery.data_dir_of(discovery.Footprint(weights=[self.gguf])), self.data)
+
+    def test_a_ready_made_pack_under_models_resolves_to_the_data_folder(self):
+        pack = self.data / "models" / "Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata" / "pack"
+        pack.mkdir(parents=True)
+        self.assertEqual(discovery.data_dir_of(discovery.Footprint(pack=pack)), self.data)
+
+    def test_a_pack_in_packs_keeps_its_data_folder(self):
+        pack = self.data / "packs" / "coder-IQ1_M"
+        pack.mkdir(parents=True)
+        self.assertEqual(discovery.data_dir_of(discovery.Footprint(pack=pack)), self.data)
 
     def test_a_deep_nest_is_one_level(self):
         deep = self.data / "models" / "models" / "models" / "models" / "t"

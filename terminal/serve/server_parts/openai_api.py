@@ -15,6 +15,7 @@ from serve.structured import extract_json
 # chunk sends exactly one PP, that one: a client would see a bar that appears already full.  Such a line is dropped, and
 # the answer's first token ends the progress for the client anyway.
 PP_DONE_TAIL = 64
+STRATA_PROGRESS_EVENT = object()
 
 
 class LPLines(collections.deque):
@@ -164,7 +165,7 @@ def openai_collect(chunks) -> dict:
     content, reasoning, by_index, last, mcp = [], [], {}, None, []
     lps = {}                                       # "content" / "reasoning_content" -> logprob entries
     for c in chunks:
-        if c is None:                              # a heartbeat
+        if c is None or (isinstance(c, tuple) and len(c) == 2 and c[0] is STRATA_PROGRESS_EVENT):
             continue
         if c.get("strata_mcp"):
             mcp.append(c["strata_mcp"])
@@ -184,7 +185,9 @@ def openai_collect(chunks) -> dict:
     calls = [by_index[i] for i in sorted(by_index)]
     if last["choices"][0]["finish_reason"] != "tool_calls":
         calls = [c for c in calls if _is_json(c["function"]["arguments"])]   # a call the output ended inside (#211)
-    msg = {"role": "assistant", "content": "".join(content) or None}
+    # null content only beside tool calls, as OpenAI sends it; a reply that ran out of tokens while thinking gets ""
+    # so strict OpenAI clients and proxies that require a string do not fail on it.
+    msg = {"role": "assistant", "content": "".join(content) or (None if calls else "")}
     if "".join(reasoning).strip() and "".join(reasoning).strip() == "".join(content).strip():
         reasoning = []              # a turn with no </think>: the text is the answer; it is not also reasoning
     if "".join(reasoning):
@@ -205,6 +208,8 @@ def openai_collect(chunks) -> dict:
         out["strata_rejected_tool_calls"] = last["strata_rejected_tool_calls"]
     if last.get("strata_unread_tool_markup"):
         out["strata_unread_tool_markup"] = last["strata_unread_tool_markup"]
+    if last.get("strata_pin"):
+        out["strata_pin"] = last["strata_pin"]
     return out
 
 

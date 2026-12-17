@@ -40,6 +40,10 @@ def main():
     for pct in (10, 20, 30):
         print(f"\r  model.gguf:  {pct * 0.5:.2f} / 50.00 GB ({pct}%)   ", end="", flush=True)
     print(flush=True)
+    if (root / "packer").exists():                  # setup.py -> tools/iq_pack.py: a grandchild that writes on its own for minutes
+        import subprocess
+        pk = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        (root / "packer.pid").write_text(str(pk.pid))
     if (root / "slow").exists():
         end = time.time() + 30
         while not (root / "go").exists() and time.time() < end:
@@ -171,7 +175,7 @@ class FakeRoot(unittest.TestCase):
         self.strata.disk_free = lambda p: 1000.0
         self.tools = M.Tools(self.strata)
         self.extra = []
-        # the tests must never see a Strata server that happens to run on the real default port on this PC
+        # the tests must never see a PolyStrata server that happens to run on the real default port on this PC
         self._default_port = M.DEFAULT_PORT
         M.DEFAULT_PORT = free_port()
 
@@ -361,17 +365,17 @@ class Validation(FakeRoot):
     @unittest.skipIf(M.WIN, "POSIX paths")
     def test_a_drive_the_desktop_mounted_is_not_a_system_folder(self):
         """/run/media/<user>/<drive> sits inside /run, but it is where an external drive is mounted."""
-        for raw in ("/run/media/ann/Backup/Strata-data", "/run/media/ann/Backup/Strata"):
+        for raw in ("/run/media/ann/Backup/PolyStrata-data", "/run/media/ann/Backup/PolyStrata"):
             self.assertTrue(M.mounted_drive(M.norm(raw)), raw)
-        for raw in ("/run", "/run/media", "/run/user/1000/Strata-data", "/run/systemd/Strata-data", "/etc/Strata-data"):
+        for raw in ("/run", "/run/media", "/run/user/1000/PolyStrata-data", "/run/systemd/PolyStrata-data", "/etc/PolyStrata-data"):
             self.assertFalse(M.mounted_drive(M.norm(raw)), raw)
 
     def test_the_persons_own_data_folder_is_accepted_whatever_it_is_called(self):
-        """The app writes the folder the person chose into the settings file (apps/host model-folder.mjs); an AI tool naming a new
-        folder still needs a Strata... name."""
+        """The app writes the folder the person chose into the settings file (the Strata project's model-folder.mjs); an AI tool naming a new
+        folder still needs a PolyStrata... name."""
         chosen = self.root.parent / "my-big-disk"
         chosen.mkdir()
-        self.assertRejected("strata_install", {"data_dir": str(chosen)}, "named Strata")
+        self.assertRejected("strata_install", {"data_dir": str(chosen)}, "named PolyStrata")
         settings = self.tools.s.settings_path()
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text(json.dumps({"data_dir": str(chosen)}))
@@ -442,6 +446,32 @@ class Install(FakeRoot):
         self.assertTrue(err)
         self.assertIn("images are not available", res["error"])
 
+    def test_groot_plan_uses_shared_context_choices(self):
+        card = {**FAKE_HW["gpus"][0], "vram_gb": 8.0}
+        self.strata._hardware = lambda: {**FAKE_HW, "ram_gb": 32.0, "gpus": [card]}
+        for context in (None, 8192, 32768, 65536, 131072):
+            request = {"family": "groot", "vision": "cpu"}
+            if context is not None:
+                request["context"] = context
+            res, err = self.call("strata_install", request)
+            self.assertFalse(err, res)
+            plan = res["plan"]
+            self.assertEqual((plan["family"], plan["model"], plan["context"], plan["images"]),
+                             ("groot", "Q4_K_M", context or 32768, "cpu"))
+            self.assertIn("--vision cpu", plan["setup_command"])
+
+    def test_groot_quantization_choices(self):
+        card = {**FAKE_HW["gpus"][0], "vram_gb": 8.0}
+        self.strata._hardware = lambda: {**FAKE_HW, "ram_gb": 32.0, "gpus": [card]}
+        for model, download in (("Q6_K", 16.8), ("Q8_0", 20.2)):
+            res, err = self.call("strata_install", {"family": "groot", "model": model})
+            self.assertFalse(err, res)
+            self.assertEqual((res["plan"]["model"], res["plan"]["download_gb"]), (model, download))
+        res, err = self.call("strata_models", {})
+        self.assertFalse(err, res)
+        groot = next(f for f in res["families"] if f["family"] == "groot")
+        self.assertEqual([s["model"] for s in groot["sizes"]], ["Q4_K_M", "Q6_K", "Q8_0"])
+
     def test_a_family_with_sizes_of_its_own(self):
         """Qwen3.6, Ornith 1.5 and Gemma 4: three sizes each, two families' of the same names; a 32 GB PC with an
         8 GB card."""
@@ -495,6 +525,75 @@ class Install(FakeRoot):
         res, err = self.call("strata_install", {"cancel": True})
         self.assertIn("stopped", res["summary"])
         self.assertFalse(self.strata.install_job()["running"])
+
+    def test_cancel_ends_the_packer_setup_started(self):
+        """A quit during "Prepare and load" cancels the install; the model packer (a grandchild of the job) must end with it, and its half-written files
+        are left for the next run to resume (iq_pack writes experts.bin.tmp + a sidecar and renames only when complete)."""
+        (self.root / "slow").write_text("")
+        (self.root / "packer").write_text("")
+        res, err = self.call("strata_install", {"family": "coder", "confirm": True})
+        self.assertFalse(err, res)
+        pidfile = self.root / "packer.pid"
+        self.assertTrue(wait_for(pidfile.exists, 30))
+        time.sleep(0.3)
+        packer = int(pidfile.read_text())
+        ident = M.proc_identity(packer)
+        self.assertTrue(ident, "the packer is running before the cancel")
+        try:
+            res, err = self.call("strata_install", {"cancel": True})
+            self.assertIn("stopped", res["summary"])
+            self.assertTrue(wait_for(lambda: not M.proc_alive(packer, ident), 10), "the packer kept running after the install was cancelled")
+        finally:
+            if M.proc_alive(packer, ident):
+                M.proc_terminate(packer, ident)
+
+    @unittest.skipIf(M.WIN, "POSIX process groups")
+    def test_cancel_reaches_the_packer_when_the_job_ends_as_soon_as_setup_is_killed(self):
+        """Ending setup.py first lets the job (its parent, waiting for it) end at once; the group was then no longer reached and the packer,
+        a grandchild, kept writing. The cancel ends the job's whole group before it touches setup.py."""
+        (self.root / "slow").write_text("")
+        (self.root / "packer").write_text("")
+        res, err = self.call("strata_install", {"family": "coder", "confirm": True})
+        self.assertFalse(err, res)
+        pidfile = self.root / "packer.pid"
+        self.assertTrue(wait_for(pidfile.exists, 30))
+        time.sleep(0.3)
+        packer = int(pidfile.read_text())
+        ident = M.proc_identity(packer)
+        self.assertTrue(ident)
+        real = M.proc_kill_tree
+        calls = []
+
+        def slow_after_the_first(pid, ident_):
+            out = real(pid, ident_)
+            if not calls:                                   # the time the job needs to notice that setup is gone, and to end
+                calls.append(pid)
+                time.sleep(0.6)
+            return out
+        try:
+            with mock.patch.object(M, "proc_kill_tree", slow_after_the_first):
+                self.call("strata_install", {"cancel": True})
+            self.assertTrue(wait_for(lambda: not M.proc_alive(packer, ident), 10), "the packer kept running after the cancel")
+        finally:
+            if M.proc_alive(packer, ident):
+                M.proc_terminate(packer, ident)
+
+    def test_a_start_that_came_in_before_a_cancel_does_not_launch_the_job(self):
+        """The app quit while "Prepare and load" was starting: the cancel got the installer's lock first and found nothing to stop; the start then
+        launched the job and its packer with nobody left to stop them."""
+        res, err = self.call("strata_install", {})
+        self.assertFalse(err)
+        res, err = self.call("strata_install", {"cancel": True})
+        self.assertIn("no install is running", res["summary"])
+        stamp = self.strata.install_cancelled_at
+        with mock.patch.object(M.time, "perf_counter", return_value=stamp - 5.0):       # this start came in before the cancel
+            res, err = self.call("strata_install", {"family": "coder", "confirm": True})
+        self.assertTrue(err)
+        self.assertIn("cancelled before it started", res["error"])
+        self.assertIsNone(self.strata.install_job(), "no job was launched")
+        res, err = self.call("strata_install", {"family": "coder", "confirm": True})   # a start asked for after the cancel goes ahead
+        self.assertFalse(err, res)
+        self.wait_job()
 
     def test_failure_is_reported(self):
         (self.root / "fail").write_text("")
@@ -698,15 +797,15 @@ class Helpers(unittest.TestCase):
         self.assertEqual(by["Q8_0"]["on_this_pc"], "may run slower")            # 133.8 GB (188.2 minus its 54.4 GB table) against 127.8 GB
 
     def test_qwen36_is_listed_with_its_three_sizes(self):
-        """QA 2026-10-18: the Qwen3.6-35B-A3B page of the first-run setup showed no versions, because setup.py keeps the family
+        """(PolyStrata: this family is qwen36-strata here; qwen36 is strata-poly's.)  QA 2026-10-18: the Qwen3.6-35B-A3B page of the first-run setup showed no versions, because setup.py keeps the family
         in OWN_PATH_FAMILIES (not FAMILIES) and the model list only walked FAMILIES."""
         s = M.Strata(HERE.parent)
-        self.assertIn("qwen36", s.tables()[1])
+        self.assertIn("qwen36-strata", s.tables()[1])
         fam = next(f for f in s.model_table({"ram_gb": 63.7, "gpus": [{"index": 0, "name": "x", "vram_gb": 12.0, "usable": True}]})
-                   if f["family"] == "qwen36")
+                   if f["family"] == "qwen36-strata")
         by = {x["model"]: x for x in fam["sizes"]}
         self.assertEqual(list(by), ["UD-Q4_K_XL", "UD-Q6_K_XL", "Q8_0"])
-        self.assertEqual(by["UD-Q4_K_XL"]["id"], "qwen36-ud-q4_k_xl")          # the tag the install writes its config under
+        self.assertEqual(by["UD-Q4_K_XL"]["id"], "qwen36s-ud-q4_k_xl")          # the tag the install writes its config under
         self.assertEqual(by["UD-Q4_K_XL"]["download_gb"], 22.9)
         self.assertTrue(all(x["images"] and x["engine_min"] == "0.1.45" and x["gpu_options"] is None for x in by.values()))
         self.assertEqual({x["on_this_pc"] for x in by.values()}, {"fits"})
@@ -714,9 +813,9 @@ class Helpers(unittest.TestCase):
         from strata_control import own_path_fit
         self.assertEqual({m: x["context_fit"] for m, x in by.items()}, {m: own_path_fit.inputs("qwen3.6-35b-a3b", m) for m in by})
         self.assertEqual(by["UD-Q4_K_XL"]["context_fit"]["bytes_per_token"], 47104)
-        others = [x for f in s.model_table({"ram_gb": 63.7, "gpus": []}) if f["family"] != "qwen36" for x in f["sizes"]]
+        others = [x for f in s.model_table({"ram_gb": 63.7, "gpus": []}) if f["family"] != "qwen36-strata" for x in f["sizes"]]
         self.assertTrue(others and not any("context_fit" in x for x in others))
-        small = next(f for f in s.model_table({"ram_gb": 16, "gpus": []}) if f["family"] == "qwen36")
+        small = next(f for f in s.model_table({"ram_gb": 16, "gpus": []}) if f["family"] == "qwen36-strata")
         self.assertEqual({x["on_this_pc"] for x in small["sizes"]}, {"may run slower"})        # 16 GB, no card: 21 to 36 GB of weights
         self.assertEqual(s.sizes_of(s.tables()[0], "unsloth")[:5], ["UD-IQ4_XS", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "Q8_0"])      # the Unsloth Flash-Next sizes are untouched (round 0214 adds sizes after them)
 
@@ -725,23 +824,23 @@ class Helpers(unittest.TestCase):
         s.hardware = lambda fresh=False: {"ram_gb": 64.0, "gpus": [{"index": 0, "name": "x", "vram_gb": 12.0, "usable": True, "vendor": "nvidia"}],
                                           "cpu": {"avx2": True}}
         s.disk_free = lambda p: 1000.0
-        plan, args = M.Tools(s).install_plan("qwen36", "UD-Q4_K_XL", 32768, "yes", "int8", None, None, None, "auto", None, None)
-        self.assertEqual((plan["title"], plan["download_gb"], plan["family"]), ("Qwen3.6-35B-A3B UD-Q4_K_XL", 22.9, "qwen36"))
-        self.assertEqual(args[:10], ["--yes", "--no-start", "--family", "qwen36", "--model", "UD-Q4_K_XL", "--context", "32768",
+        plan, args = M.Tools(s).install_plan("qwen36-strata", "UD-Q4_K_XL", 32768, "yes", "int8", None, None, None, "auto", None, None)
+        self.assertEqual((plan["title"], plan["download_gb"], plan["family"]), ("Qwen3.6-35B-A3B UD-Q4_K_XL", 22.9, "qwen36-strata"))
+        self.assertEqual(args[:10], ["--yes", "--no-start", "--family", "qwen36-strata", "--model", "UD-Q4_K_XL", "--context", "32768",
                                      "--vision", "yes"])
         for flag in ("--kv", "--low-ram", "--experimental-speed-projection"):      # Flash-Next settings: setup would only warn
             self.assertNotIn(flag, args)
-        plan, _a = M.Tools(s).install_plan("qwen36", None, 32768, "no", None, None, None, None, None, None, None)
+        plan, _a = M.Tools(s).install_plan("qwen36-strata", None, 32768, "no", None, None, None, None, None, None, None)
         self.assertEqual(plan["model"], "UD-Q4_K_XL")
         # #5715: no context given: the size that fits the 12 GB card (32K), not 128K; a 16 GB card keeps 128K
-        _p, args = M.Tools(s).install_plan("qwen36", "UD-Q4_K_XL", None, "no", None, None, None, None, None, None, None)
+        _p, args = M.Tools(s).install_plan("qwen36-strata", "UD-Q4_K_XL", None, "no", None, None, None, None, None, None, None)
         self.assertEqual(args[args.index("--context") + 1], "32768")
         s.hardware = lambda fresh=False: {"ram_gb": 64.0, "gpus": [{"index": 0, "name": "x", "vram_gb": 15.93, "usable": True, "vendor": "nvidia"}],
                                           "cpu": {"avx2": True}}
-        _p, args = M.Tools(s).install_plan("qwen36", "UD-Q4_K_XL", None, "no", None, None, None, None, None, None, None)
+        _p, args = M.Tools(s).install_plan("qwen36-strata", "UD-Q4_K_XL", None, "no", None, None, None, None, None, None, None)
         self.assertEqual(args[args.index("--context") + 1], "131072")
         with self.assertRaises(M.ToolError):
-            M.Tools(s).install_plan("qwen36", "IQ3_S", 32768, "no", None, None, None, None, None, None, None)
+            M.Tools(s).install_plan("qwen36-strata", "IQ3_S", 32768, "no", None, None, None, None, None, None, None)
 
     def test_the_apps_drafting_off_reaches_setup_as_mtp_off(self):
         # notes-ctrl-fix-2: the app's Off on a Mac still fetched the draft layer; the installer had no word for it (the Terminal's 1821f298d passes --mtp off)
@@ -750,9 +849,9 @@ class Helpers(unittest.TestCase):
                                           "cpu": {"avx2": True}}
         s.disk_free = lambda p: 1000.0
         tools = M.Tools(s)
-        _p, args = tools.install_plan("qwen36", "UD-Q4_K_XL", 32768, "no", None, None, None, None, None, None, None, None, None, "off")
+        _p, args = tools.install_plan("qwen36-strata", "UD-Q4_K_XL", 32768, "no", None, None, None, None, None, None, None, None, None, "off")
         self.assertEqual(args[args.index("--mtp"):args.index("--mtp") + 2], ["--mtp", "off"])
-        _p, args = tools.install_plan("qwen36", "UD-Q4_K_XL", 32768, "no", None, None, None, None, None, None, None)
+        _p, args = tools.install_plan("qwen36-strata", "UD-Q4_K_XL", 32768, "no", None, None, None, None, None, None, None)
         self.assertNotIn("--mtp", args, "no word: setup decides as before")
         models, families, contexts, _src = s.tables()
         schema = next(t for t in M.tool_defs(models, families, contexts) if t["name"] == "strata_install")["inputSchema"]["properties"]
@@ -864,8 +963,8 @@ class MacCatalog(unittest.TestCase):
     def test_the_model_list_is_the_macs_sizes_with_unified_memory_verdicts(self):
         s, hw = self.hw(32)
         fams = s.model_table(hw)
-        self.assertEqual([f["family"] for f in fams], ["qwen", "unsloth", "gyro"],
-                         "Unsloth's sets since round 0214 (the app repacks them), no Swift or NVFP4 on a Mac; Gyro after the regular sizes")
+        self.assertEqual([f["family"] for f in fams], ["qwen", "unsloth", "gyro", "hy4-flash"],
+                         "Unsloth's sets since round 0214 (the app repacks them), no Swift or NVFP4 on a Mac; Gyro after the regular sizes; Hy4-Flash when offered")
         by = {x["model"]: x for x in fams[0]["sizes"]}
         self.assertEqual(list(by), ["Q2_0", "IQ3_XXS", "IQ3_S"])
         un = {x["model"]: x for x in fams[1]["sizes"]}
@@ -881,12 +980,15 @@ class MacCatalog(unittest.TestCase):
         self.assertEqual(by["IQ3_S"]["on_this_pc"], "may run slower")
         self.assertTrue(all(x["images"] for x in by.values()), "the Mac engine carries the Metal picture reader: pictures are on")
         s, hw = self.hw(128)
-        fits = {x["model"]: x["on_this_pc"] for f in s.model_table(hw) for x in f["sizes"]}
+        table_128 = s.model_table(hw)
+        fits = {x["model"]: x["on_this_pc"] for f in table_128 if f["family"] != "hy4-flash" for x in f["sizes"]}
         from strata_control import mac_fit
         for m, v in fits.items():                       # the 128 GB Mac keeps ~96 GB resident: UD-Q5_K_XL and UD-Q6_K_XL (104 / 115 GB to map) stream, said not refused
             self.assertEqual(v == "fits", not mac_fit.streams(m, 128.0), m)
             self.assertIn(v, ("fits", "may run slower"), m)
         self.assertEqual({m for m, v in fits.items() if v != "fits"}, {"UD-Q5_K_XL", "UD-Q6_K_XL"})
+        hy4_128 = {x["model"]: x["on_this_pc"] for f in table_128 if f["family"] == "hy4-flash" for x in f["sizes"]}
+        self.assertEqual(hy4_128, {"SQ-64": "fits", "SQ-96": "fits", "SQ-128": "fits"})
         s, hw = self.hw(8)
         self.assertEqual({x["on_this_pc"] for f in s.model_table(hw) for x in f["sizes"]}, {"may run slower"})      # too little memory: the same two words
 
@@ -921,7 +1023,7 @@ class MacCatalog(unittest.TestCase):
             import pwd
             real_home = pwd.getpwuid(os.getuid()).pw_dir
         with tempfile.TemporaryDirectory(dir=real_home) as t:
-            target = Path(t) / "Strata-data"
+            target = Path(t) / "PolyStrata-data"
             target.mkdir()
             plan, args = M.Tools(s).install_plan("unsloth", "UD-IQ1_M", None, "no", "int8", 0, None, None, "auto", None, str(target))
             plain, _ = M.Tools(s).install_plan("qwen", "Q2_0", None, "no", "int8", 0, None, None, "auto", None, str(target))
@@ -930,7 +1032,7 @@ class MacCatalog(unittest.TestCase):
         self.assertEqual(args[:6], ["--yes", "--no-start", "--family", "unsloth", "--model", "UD-IQ1_M"])
         s.disk_free = lambda p: 100.0
         with tempfile.TemporaryDirectory(dir=real_home) as t:              # (the same reason as above)
-            target = Path(t) / "Strata-data"
+            target = Path(t) / "PolyStrata-data"
             target.mkdir()
             short, _ = M.Tools(s).install_plan("unsloth", "UD-IQ1_M", None, "no", "int8", 0, None, None, "auto", None, str(target))
         self.assertIn("not enough free disk space", short["disk_short"])
@@ -1205,7 +1307,7 @@ class DraftLayerAndCancel(unittest.TestCase):
     """#3257: the draft layer's download shows real progress, and a cancel ends the whole tree."""
 
     def test_step_6_shows_the_draft_layer_download_added_to_the_finished_model_files(self):
-        lines = ["=== Step 6: preparing the model for Strata ===", "  > python mtp_fetch.py fetch",
+        lines = ["=== Step 6: preparing the model for PolyStrata ===", "  > python mtp_fetch.py fetch",
                  "  MTP draft layer:   2.00 / 5.00 GB (40%)"]
         with tempfile.TemporaryDirectory() as d:
             shard = Path(d) / "m-00001-of-00001.gguf"

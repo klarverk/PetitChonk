@@ -1,12 +1,17 @@
 # `strata launch`: set up, serve and watch
 
-This page is for anyone who uses the installed Terminal. One command chooses a model, tunes it, starts serving and
-opens a monitor. It also connects your coding apps. Text previews of the screens are in
+This page is about `strata launch`, the command of the Strata project's Terminal. One command chooses a model, tunes it,
+starts serving and opens a monitor. It also connects your coding apps. In this repository the command is
+`terminal/strata.py`. It sets up Qwen3.8-Flash-Next on the Strata project's engine, which it fetches from that project's
+signed update feed; PolyStrata's own models (strata-poly) are set up with `START-HERE.bat` or `./setup.sh`
+([INSTALL.md](INSTALL.md)), not by this command. Text previews of the screens are in
 [docs/terminal-previews/](terminal-previews/) (`launch-*.txt`).
 
 ## Quick start
 
-1. Install the Terminal with the one-line command in [INSTALL.md](INSTALL.md#the-terminal).
+1. Run `START-HERE.bat` or `./setup.sh` once, so that `terminal/.venv` exists. The examples call the command
+   `strata`; in the PolyStrata folder run it as `terminal\.venv\Scripts\python terminal\strata.py` on Windows, or
+   `terminal/.venv/bin/python terminal/strata.py` on Linux.
 2. Run `strata launch` and follow the screens, or run a command without screens:
 
 ```sh
@@ -18,24 +23,13 @@ strata launch --stop
 
 `strata launch --help` lists every flag with examples. An unknown model or flag gets a plain message with the closest match.
 
-## Install (one line)
+## Where the command comes from
 
-Linux and Mac:
-
-```sh
-curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh
-```
-
-Windows PowerShell (then open a new terminal):
-
-```powershell
-irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex
-```
-
-More in [INSTALL.md](INSTALL.md#the-terminal). The installer needs no administrator rights and puts `strata` on your PATH.
-How far to trust a piped installer is in [SECURITY.md](../.github/SECURITY.md). The engine (the part that talks to your graphics
-card) comes with the first model: `strata launch` fetches the one for your card from the same release, checks its signature
-and test-starts it before using it.
+The command is `terminal/strata.py`, in the `terminal` folder of your PolyStrata copy. Setup installs its Python packages
+into `terminal/.venv`, so nothing needs a separate install. The engine (the part that talks to your graphics card) comes
+with the first model: `strata launch` fetches the engine for your card from the update feed (`--feed`, default:
+`STRATA_UPDATE_FEED`, or the Strata project's signed feed), checks its signature and test-starts it before using it. That
+feed and its engines are the Strata project's; they hold no strata-poly.
 
 ## The screens
 
@@ -52,7 +46,7 @@ and test-starts it before using it.
    reader adds about 0.9 GB. It runs on the CPU for a card under 24 GB and on the graphics card from 24 GB (about 1 to 1.4 GB kept
    free). The rule is in `terminal/strata_control/vision_reader.py`. `--vision gpu` or `--vision cpu` overrides it per model. If the
    engine package has no picture reader, pictures default to off and the screen says so.
-6. **Parallel requests:** "fit to your card" (12 GB: 1, 20: 2, 24: 3, 32 and more: 4) or a number from 1 to 8, with a warning
+6. **Parallel requests:** "fit to your card" (12 GB: 1, 20: 2, 24: 3, 32 and more: 4; one when the DFlash2 drafter is used) or a number from 1 to 8, with a warning
    if it will not fit. Check the effective slots after startup.
 7. **Tuning:** quick (about 20 minutes), thorough (up to 2 hours) or skip. The screens suggest quick the first time; the
    command line skips tuning unless you add `--tune`.
@@ -61,7 +55,7 @@ and test-starts it before using it.
    the matching `strata launch` flags.
 9. **Access:** this computer only (127.0.0.1), your network (LAN address and key), a Cloudflare quick tunnel (needs `cloudflared`)
    or Tailscale (needs it installed and connected). Also the port and an API key. Beyond this computer a key is recommended:
-   Strata makes one, and `t` turns it off. Without a key the server still starts and warns that anyone who can reach the port
+   PolyStrata makes one, and `t` turns it off. Without a key the server still starts and warns that anyone who can reach the port
    can use the model and its tools; `--no-api-key` does the same without screens, and the warning is stronger on a Cloudflare tunnel.
 10. **Save as preset** and launch. Downloads show progress, then the engine starts and the monitor opens. No web page opens
     unless you pass `--open`.
@@ -93,14 +87,14 @@ strata launch --show-key
 | `--context SIZE` | `32k`, `64k`, `128k`, `256k` or a number of tokens. |
 | `--kv FORMAT` | Conversation memory format: `int8` (default), `q4_0` (half the memory), `k8v4`, `fp16`. |
 | `--vision off\|on\|gpu\|cpu` | Picture reading. Default: on when the model and the engine can. |
-| `--parallel N` | Requests answered at the same time, 1 to 8. Default: fit to your card. |
+| `--parallel N` | Requests answered at the same time, 1 to 8. Default: fit to your card; one at a time with DFlash2 (the Auto drafter where the engine has it). |
 | `--mtp on\|off` | The draft layer. `off` saves about 1 GB of graphics memory and is slower. Default: on. |
 | `--drafting auto\|mtp\|dflash2\|off` | Which drafter guesses ahead. `dflash2` is for Qwen3.8-Flash-Next only and downloads its drafter once (0.34 GB for the models that have a tuned drafter, 0.52 GB on Intel Arc, else 1.2 GB). If it cannot run, MTP is used and the start says why. |
 | `--gpu LIST`, `--gpu-roles LIST` | Which cards to use, and a role per card. |
 | `--tune quick\|thorough\|skip`, `--tune-allow-small`, `--retune` | Tuning. `--retune` measures again; a model tuned before for the same choices on this computer reuses the stored result. |
 | `--set KEY=VALUE` | An advanced engine setting or `STRATA_*` variable (repeatable). Unknown names get a warning. |
 | `--pool-cores LIST` | Experimental: pin CPU workers to these logical processors, for example `2-14:2` ([DETAILS.md](DETAILS.md)). |
-| `--access local\|lan\|cloudflare\|tailscale`, `--port N` | Who can reach the server. |
+| `--access local\|lan\|address\|cloudflare\|tailscale`, `--port N` | Who can reach the server. `address` is one address of this computer (see `--listen`). |
 | `--api-key KEY`, `--api-key-env NAME`, `--new-key`, `--no-api-key` | The key clients must send. |
 | `--save-preset NAME`, `--list-presets`, `--delete-preset NAME` | Presets. |
 | `--no-tui` | No screens: serve, print the address and return. |
@@ -134,7 +128,7 @@ settings? Answers in progress stop." With `--no-tui` the command refuses with on
 
 ## Defaults for every launch
 
-Settings you want for every model and preset can go in one file, `run-defaults.json`, next to the `launch-presets` folder: `~/.config/strata/run-defaults.json` on Linux and macOS, `%APPDATA%\Strata\run-defaults.json` on Windows. Without the file nothing changes.
+Settings you want for every model and preset can go in one file, `run-defaults.json`, next to the `launch-presets` folder: `~/.config/strata/run-defaults.json` on Linux and macOS, `%APPDATA%\PolyStrata\run-defaults.json` on Windows. Without the file nothing changes.
 
 It holds one JSON object with server settings only: the keys of the web page's Settings view (`sampling` with `temperature`, `top_p`, `top_k`, `min_p`; `reasoning_budget_tokens`, `fit_max_tokens`, `anthropic_thinking`, `effort_position`, `aliases`, `idle_unload_s`, `lazy_load`, `engine_silence_s`, `api_monitor`) and `undeclared_tool_calls` (`"text"` or `"call"`). Each value is checked with the Settings view's rules; a key that is not allowed or has a wrong value is skipped and named at the start, the others still apply. Engine options and `mtp` do not go here.
 
@@ -195,7 +189,7 @@ With `--output json` the object has the file and environment fields, `checks` (o
 `seconds`) and `checked_server`. `ok` is true only when both checks passed. The exit code is 0 when both worked and 1 otherwise;
 then `error` says which check failed or that the server could not be reached.
 
-Each configuration was tested against a Strata server at 32K context. Known limits are printed in plain words, for example:
+Each configuration was tested against a PolyStrata server at 32K context. Known limits are printed in plain words, for example:
 Claude Code needs `CLAUDE_CODE_MAX_CONTEXT_TOKENS`; OpenCode needs `limit.input`; Hermes refuses windows under 64K unless set up
 as the config does; OpenClaw needs Node 24.16 or newer.
 
@@ -206,11 +200,11 @@ as the config does; OpenClaw needs Node 24.16 or newer.
 - the folder you name with `--install-dir` or `STRATA_INSTALL_DIR` (then only that one)
 - the Terminal's own folder
 - folders earlier installs remembered in `settings.json`
-- the desktop app's install folder, which the Terminal shares: `%LOCALAPPDATA%\Strata\install` on Windows,
+- the desktop app's install folder, which the Terminal shares: `%LOCALAPPDATA%\PolyStrata\install` on Windows,
   `$XDG_DATA_HOME/strata/install` (normally `~/.local/share/strata/install`) on Linux and macOS
 
-The data folder is the one you set, else the app's (`app-settings.json` beside its install folder, else a `Documents/Strata` that holds
-models), else Strata's default.
+The data folder is the one you set, else the app's (`app-settings.json` beside its install folder, else a `Documents/PolyStrata` that holds
+models), else PolyStrata's default.
 
 `strata models import PATH --plan` recognises the Gyro-S and Gyro-M files (TQK6/TQK7 and TQ2_T experts) and every file set setup
 installs, also under another name when the header matches. It says which run config, prepared pack, draft layer and picture reader
@@ -223,7 +217,7 @@ folder, `--output json` prints the same as JSON. It only reads folder names and 
 
 ## When there is no engine for this computer
 
-`strata launch` does not refuse. It says "Strata couldn't find an engine for this computer" with the reason, asks whether to go on
+`strata launch` does not refuse. It says "PolyStrata couldn't find an engine for this computer" with the reason, asks whether to go on
 (Enter means yes; `--yes` skips the question), downloads the model, and ends with a message that names the problem and the next step.
 The exit code is 0 and nothing is started.
 

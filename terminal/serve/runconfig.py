@@ -22,12 +22,23 @@ EDITABLE = [
     ("sampling.temperature", ("sampling", "num>=0"),
      "Default temperature for requests that send none (0 = greedy; without it the model card's: 1.0 thinking, 0.7 not)"),
     ("sampling.top_p", ("sampling", "0<x<=1"), "Default top_p for requests that send none"),
-    ("sampling.top_k", ("sampling", "1..64"), "Default top_k for requests that send none (1-64)"),
+    ("sampling.top_k", ("sampling", "int>=0"), "Default top_k for requests that send none (0 = off; the engine keeps at most 64)"),
     ("sampling.min_p", ("sampling", "0<=x<=1"), "Default min_p for requests that send none"),
     ("reasoning_budget_tokens", "int>=0", "Cap the thinking of every request at this many tokens (0 or empty: no cap)"),
+    ("thinking_max_codeblocks", "int>=0", "End thinking once it completes this many fenced code blocks (0: off)"),
+    ("script_filter", ("enum", ["off", "auto", "ban-cjk"]),
+     "Filter unprompted non-Latin scripts in replies: off (default), auto, or ban-cjk"),
+    ("conversation_cache_disk_mib", "int>=0",
+     "On-disk conversation cache budget in MiB (0: 16384 when disk dir is set)"),
+    ("conversation_cache_disk_queue_mib", "int>=0",
+     "Max RAM in MiB held by in-flight async conversation disk writes (default 4096)"),
+    ("conversation_cache_disk_min_tokens", "int>=0",
+     "Minimum tokens before parking a conversation to disk (default 1024)"),
+    ("conversation_cache_prefault_mib", "int>=0",
+     "Prefaulted host buffer pool in MiB for async conversation parking (0: off)"),
     ("fit_max_tokens", "bool", "Shorten a max_tokens that does not fit the context (on by default); off: answer 400 like llama.cpp"),
     ("drop_oldest", "bool", "Leave out a conversation's oldest turns when it no longer fits the context, instead of "
-                            "answering 400 (the system prompt and the last turn stay)"),
+                            "answering 400 (the system prompt and last turn stay)"),
     ("truncate_middle", "bool", "Trim the middle of an oversized text prompt, keeping its beginning and ending"),
     ("preserve_thinking", "bool", "Keep the thinking of earlier turns in the prompt (templates that support it: "
                                   "Qwen3.6, Ornith, Tiel Coder)"),
@@ -42,9 +53,11 @@ EDITABLE = [
     ("lazy_load", "bool", "Start without loading the model; the first request loads it (text only)"),
     ("engine_silence_s", "num>=0", "End a request when the engine says nothing for this long (default 300 s, 0 = wait)"),
     ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor"),
-    ("switch_on_request", "bool", "List every installed model in /v1/models and load the one a request names, the "
-                                  "loaded one stopped first (#38; read from the config the server starts with)"),
-    ("open_browser", "bool", "Open the chat page in the browser when the model is ready"),
+    ("trace_events", "bool",
+     "Emit lightweight engine timing trace events (TTRACE) for /v1/trace and Monitor #ttrace (off by default)"),
+    ("switch_on_request", "bool", "List every installed model in /v1/models and load the one a request names "
+                                  "(#38; read from the config the server starts with)"),
+    ("open_browser", "bool", "Open the Monitor page in the browser when the model is ready"),
     ("vram_reserve_mib", ("arg", "--vram-reserve-mib"),
      "VRAM in MiB the engine leaves free for other programs (engine default 700)"),
 ]
@@ -126,7 +139,7 @@ def check(key: str, v, cfg: dict):
         return float(_number(key, v, hi=1, lo_open=True))
     if rule == "0<=x<=1":
         return float(_number(key, v, hi=1))
-    return _number(key, v, whole=True, lo=1, hi=64)
+    return _number(key, v, whole=True, lo=0)
 
 
 def apply(cfg: dict, changes: dict) -> tuple[dict, list[str]]:

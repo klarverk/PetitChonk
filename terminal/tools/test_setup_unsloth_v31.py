@@ -132,7 +132,7 @@ class Catalog(unittest.TestCase):
         self.assertFalse(setup.unsloth_budget("UD-IQ1_M", 64))
         self.assertTrue(setup.unsloth_budget("UD-IQ4_XS-v31", 64))
         self.assertFalse(setup.unsloth_budget("UD-IQ4_XS-v31", 96))
-        self.assertEqual(setup.resident_budget_gib("UD-IQ3_XXS", 63.7), 40)
+        self.assertEqual(setup.resident_budget_gib("UD-IQ3_XXS", 63.7), 46)       # 47 less than its 50.3 GB of experts (46.8 GiB)
         self.assertEqual(setup.resident_budget_gib("UD-IQ1_M", 96), 32)            # at most all of them (34.8 GB = 32.4 GiB)
         self.assertAlmostEqual(setup.unsloth_split_need_gb("UD-Q3_K_XL"), 89.5 + setup.UNSLOTH_RAM_LEFT_GB)
 
@@ -291,7 +291,7 @@ class OwnFiles(unittest.TestCase):
         for m in ("UD-IQ1_M", "UD-Q2_0", "UD-IQ2_XS", "UD-Q2_K_XL", "UD-IQ3_XXS", "UD-Q3_K_XL", "UD-IQ4_XS", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "Q8_0"):
             self.assertIn(m, setup.SUPPORTED_GGUFS)
         self.assertIn("(Unsloth's UD-IQ1_S, other K-quant files) cannot be used", setup.SUPPORTED_GGUFS)
-        self.assertEqual(setup.UNSUPPORTED_WHY["UD-IQ1_S"], "UD-IQ1_S mixes two expert formats in one layer, which Strata cannot load; UD-IQ1_M is the 1-bit choice")
+        self.assertEqual(setup.UNSUPPORTED_WHY["UD-IQ1_S"], "UD-IQ1_S mixes two expert formats in one layer, which PolyStrata cannot load; UD-IQ1_M is the 1-bit choice")
 
     def test_q3_k_xl_really_has_some_4_bit_experts(self):
         n = sum(1 for s in shards_of("UD-Q3_K_XL") for t in (s["header"] or {"tensors": []})["tensors"]

@@ -1,9 +1,9 @@
-# Strata on an Intel Arc: the SYCL engine
+# PolyStrata on an Intel Arc: the SYCL engine
 
 This page is for people who build the Intel Arc engine from source or run it in a container, and for those who maintain the
 port. For the released Linux engine package, start with [INTEL_ARC.md](INTEL_ARC.md).
 
-Strata's engine is CUDA. On an Intel Arc it runs as Strata's own engine ported to SYCL (`sycl/`), behind the same server:
+PolyStrata's engine is CUDA. On an Intel Arc it runs as PolyStrata's own engine ported to SYCL (`sycl/`), behind the same server:
 OpenAI and Anthropic APIs, streaming, tool calls, MCP and the web app are unchanged. Everything Intel-specific lives in `sycl/`;
 no shared upstream file is changed. `engine/sycl/setup_intel.py` and `engine/sycl/serve/server_intel.py` wrap upstream's `setup.py` and
 `terminal/serve/server.py` from outside. llama.cpp's SYCL backend runs the same GGUF at about a third of the speed.
@@ -18,7 +18,7 @@ On Ubuntu 24.04 or newer, with Intel's GPU driver installed (`ls /dev/dri` shows
 ```sh
 sudo apt install docker.io git
 sudo usermod -aG docker,render $USER     # log out and in; `docker ps` must work without sudo
-cd Strata
+cd PolyStrata
 docker build --pull -t strata-sycl-dev engine/sycl/tools                 # once, about 6 minutes, 13 GB
 # build the engine: see "How to build it", then
 ./setup.sh --backend sycl [setup's options, e.g. --model IQ3_S --context 32768 --port 8085]
@@ -45,8 +45,8 @@ MTP draft layer and the context and KV questions are setup's own.
 | Engine settings | The config's `"env"` block reaches the engine. `strata-sycl.sh` forwards every `STRATA_`, `ONEAPI_`, `UR_`, `IGC_`, `SYCL_` and `ZES_` variable and sets `STRATA_VERIFY_DEVICE_PLAN=1`, `STRATA_VERIFY_NO_HOST=1` and `STRATA_STAGER_THREADS=12` unless the environment says otherwise (for example `"env": {"STRATA_VERIFY_NO_HOST": "0"}`). A value of `0` is not passed on, because the engine tests these switches by presence. |
 
 The models, packs and checkout must sit under the folder `strata-sycl.sh` mounts at `/work` (the one above the checkout, or
-`STRATA_SYCL_ROOT`). An earlier Strata install on the same PC keeps its data folder in `~/.config/strata/settings.json`; pass
-`--data-dir <folder above the checkout>/Strata-data` to put this one under the mount. A symlink to a folder outside the mount does
+`STRATA_SYCL_ROOT`). An earlier PolyStrata install on the same PC keeps its data folder in `~/.config/strata/settings.json`; pass
+`--data-dir <folder above the checkout>/PolyStrata-data` to put this one under the mount. A symlink to a folder outside the mount does
 not work in the container; a hard link does. If a future `setup.py` drops a step this relies on, setup stops with a message
 instead of writing a wrong config.
 
@@ -57,7 +57,7 @@ llama.cpp SYCL image), so the PC needs no oneAPI. From the checkout (the folder 
 `/work`):
 
 ```sh
-cd Strata
+cd PolyStrata
 docker build --pull -t strata-sycl-dev engine/sycl/tools     # once: about 6 minutes, a 13 GB image
 H=$(basename "$PWD")
 ```
@@ -149,6 +149,13 @@ with Coder IQ1_M 1,024 MiB fits all 12,288 experts with 2 GB of VRAM free.
 - **Bounded spins.** A device spin that never sees its flag makes the `xe` driver time out the queue and reset the GT, and the
   card can stay wedged until a reboot. Every spin is capped. The cap is the build option `STRATA_SYCL_SPIN_MAX` (2,000,000
   reads, a few seconds, unless the build is an AOT build for a `bmg` card, which keeps 20,000).
+- **Root GPU monitoring and `preempt_timeout_us` (`xe`, #6445).** On Linux with the `xe` driver, querying the card as root
+  (for example `sudo xpu-smi` from a fan/temperature logger or dashboard) submits a render job that forces running compute
+  kernels to yield within `preempt_timeout_us` (default `640000`, 640 ms). If a long prefill or verify kernel cannot yield
+  in time, GuC resets the compute engine (`Engine reset: engine_class=ccs`) and Level Zero returns
+  `UR_RESULT_ERROR_DEVICE_LOST`. Run `xpu-smi` unprivileged (or stop root GPU polling while PolyStrata is running), and
+  optionally raise the compute preemption timeout before starting the engine:
+  `echo 10000000 > /sys/class/drm/cardN/device/tile0/gt0/engines/ccs/preempt_timeout_us`.
 - **JIT builds** add `-ze-opt-greater-than-4GB-buffer-required` so kernels keep 64-bit addresses past 4 GiB into an allocation.
   oneMKL's own precompiled kernels do not get it; the GEMM stages an operand past 4 GiB (`STRATA_SYCL_GEMM_STAGE=1` forces
   that on Battlemage).
@@ -159,7 +166,10 @@ with Coder IQ1_M 1,024 MiB fits all 12,288 experts with 2 GB of VRAM free.
 - **Monitor tab.** `server_intel.py` plugs the shared Intel reader (`terminal/serve/telemetry.py`) into the Monitor. Temperature, power and
   the PCIe link come from sysfs. Load and VRAM work without root: load is the GPU busy time of the engine's own processes
   (`/proc/<pid>/fdinfo`, readable by the user who started them), the VRAM total comes from Level Zero sysman (`libze_loader.so.1`),
-  and the VRAM in use from sysman on `xe` and from the engine's own fdinfo memory on `i915`. The root sampler
+  and the VRAM in use from sysman on `xe` and from the engine's own fdinfo memory on `i915`. An Intel GPU built into the
+  processor (Level Zero's integrated flag) has no VRAM: its total is the RAM (`MemTotal`) and its use the fdinfo memory in
+  `gtt` and `system` of the GPU clients this user can see (on a laptop, the desktop's too). The server's free-memory checks (`min_free_vram_mib`, the room for a GPU picture reader) count
+  `MemAvailable` plus `GPUReclaim` from `/proc/meminfo` there. The root sampler
   (`engine/sycl/tools/gpustat.py`, `gpustat.service`) is optional: when it runs, its `/run/gpustat.json` is used first, and it also sees
   other users' processes. PCIe traffic needs Intel PMT, which is root-only unless the host grants it; without it the Monitor leaves
   that reading empty. A run config may name a `model_switcher`; the web app's header then gets a Model menu.
@@ -225,8 +235,9 @@ moves about 26 GB; bigger chunks read faster.
 Draft length (200 tokens, `--spec-min-p 0.5`): `--spec 6` against `--spec 4` is +6.5% on code and -1.5% on prose, so the setup
 default (4, 0.5) stays. A `--prefill 8192` chunk is not bit-identical to 4096 (first-token KL 1.1e-2 at 16K, top-1 the same).
 
-**Fused int8 expert path (Battlemage default).** On a Battlemage GPU (B70, B580, B570, detected by device architecture) the
-engine computes the prompt's routed experts with ESIMD kernels that decode the quantized weights in registers into the s8 DPAS B
+**Fused int8 expert path (Battlemage default).** On a Battlemage GPU (B70, B580, B570, detected by device architecture; also
+an Xe3 GPU, see `STRATA_INTEL_GEN`) the engine computes the prompt's routed experts with ESIMD kernels that decode the
+quantized weights in registers into the s8 DPAS B
 operand and multiply them by q8_1 activations. Covered: gate/up IQ3_S, IQ3_XXS, IQ2_S and down IQ4_NL, Q2_0. Other formats keep
 the FP16 path, as does every other GPU. `STRATA_PREFILL_MMQ` unset is `auto`, which times both chains at the first layer of each
 format and takes int8 below the measured crossover (130-250 rows per expert); `=0` turns it off, `=1` forces it. Activations are
@@ -305,7 +316,7 @@ of VRAM and on the card from 24 GB. `terminal/strata_control/vision_reader.py` i
 default with the CPU reader, a B-series card included. An Arc of 24 GB or more also keeps the CPU reader; `--vision gpu` asks for
 the GPU reader.
 
-- **CPU reader:** `strata-vision` (Strata's own reader). Setup compiles it into `engine-sycl/`, the server runs it on the host, and
+- **CPU reader:** `strata-vision` (PolyStrata's own reader). Setup compiles it into `engine-sycl/`, the server runs it on the host, and
   the engine in the container reads the embeddings from the host's `/dev/shm`, which `strata-sycl.sh` shares
   (`STRATA_SYCL_SHM=0` keeps a private one).
 - **SYCL reader:** `strata-vision-sycl`, the same program on llama.cpp's SYCL backend. `setup --backend sycl --vision gpu`
@@ -315,7 +326,7 @@ the GPU reader.
   has run it on a card of 24 GB or more.
 - **Known risk on Battlemage.** The first picture on the Arc Pro B70 (engine 0.1.45, IQ3_S, CPU reader) logged an xe engine
   reset (ccs + bcs) and `Fault response: Unsuccessful -EINVAL`, and the request ended 503. It has not been looked at since.
-  Setup and `strata launch` print one plain line that the card is new to Strata and how to report a problem. `--vision no`
+  Setup and `strata launch` print one plain line that the card is new to PolyStrata and how to report a problem. `--vision no`
   (setup) or `--vision off` (`strata launch`) turns pictures off.
 
 > **Measured on:** Arc A750 (8 GB), IQ3_XXS, 8K context, JIT build, 448x448 picture.
@@ -329,10 +340,259 @@ The embeddings match the CPU reader's (cosine 0.9959 to 0.9999 over 8 pictures).
 "STRATA 42") was answered correctly by both readers 10 of 10; two pictures in one request, a picture kept in a second turn's history,
 and text requests after the pictures all answered, with no GPU fault in the kernel log.
 
+## Qwen3.6-35B-A3B on `strata-poly` (experimental)
+
+`strata-poly` is PolyStrata's engine for the models it reads from their GGUF files. It runs on Intel GPUs through SYCL,
+built the way the Mac builds it on Metal: the shared host code in `engine/src/poly` compiles unchanged, and the GPU
+kernels it calls are SYCL code of their own in `engine/sycl/src/poly`. Only Qwen3.6-35B-A3B was checked, in Unsloth's
+UD-Q2_K_XL, UD-Q3_K_M and UD-Q4_K_M, and Inkling 2 Mini ([below](#inkling-2-mini-on-strata-poly-experimental)), and
+only on an Arc B390 (Panther Lake). `setup.sh` does not build it yet: build
+and start it by hand as below. Another model stops with the name of the first kernel it needs that has no SYCL code yet
+(exit status 3).
+
+**Build.** With oneAPI 2026.2 (it was built in `intel/omix:0.5.0-devel-ubuntu24.04`):
+
+```sh
+cmake -S engine/sycl -B build-poly-sycl -G Ninja -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx -DSTRATA_SYCL_POLY=ON
+cmake --build build-poly-sycl
+ctest --test-dir build-poly-sycl -L poly       # the kernels against the CPU, on the GPU
+```
+
+`-DSTRATA_SYCL_POLY=ON` builds `strata-poly`, `poly_logits_dump` and the tests instead of the Flash-Next engine
+`strata`. `-DSTRATA_POLY_SYCL_AOT=ptl-h` compiles the kernels for one GPU ahead of time; without it they compile on the
+first start.
+
+**Run.** The server takes the engine as on the other GPUs. Make the model's tokenizer once, then give the server a
+config:
+
+```sh
+python terminal/tools/strata_tokenizer.py --gguf Qwen3.6-35B-A3B-UD-Q3_K_M.gguf --out q36-pack
+cat > q36.json <<'EOF'
+{"exe": "build-poly-sycl/strata-poly", "args": ["--model", "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf", "--max-context", "36864"],
+ "tokenizer": "q36-pack/tokenizer", "model_name": "qwen3.6-35b-a3b", "backend": "sycl"}
+EOF
+python terminal/serve/server.py --engine strata --config q36.json --port 8080
+```
+
+MTP (the model's own draft block) is on by default, as on the other GPUs. With MTP and lookup on, a greedy answer has
+the same tokens and the same probabilities as without them (UD-Q4_K_M, 256 tokens after a 4K and a 32K prompt).
+
+**Speed.** Arc B390 (Core Ultra X7 358H, 64 GB), Linux, 2026-12-01: `tools/bench/bench_vs_llama.py` with 3
+rounds and the prompts in `docs/bench-results/2026-10-06-llamacpp-0.6.0`, 256 tokens out at temperature 0 and 0.7, as in
+[COMMUNITY_BENCHMARKS.md](COMMUNITY_BENCHMARKS.md#comparing-with-llamacpp). llama.cpp is release b12887 (Ubuntu SYCL
+FP16 build) with that page's arguments, run the same day on the same machine (strata-poly's columns are from a second
+run that day, after the decode attention kernel for long contexts). Medians of all answers, in tokens per second
+(prompt / answer):
+
+| File | Prompt | strata-poly | strata-poly, no MTP | llama.cpp, MTP | llama.cpp |
+| --- | --- | --- | --- | --- | --- |
+| UD-Q2_K_XL | 4K | 1,666 / 45.5 | 1,676 / 41.1 | 351 / 16.4 | 363 / 21.7 |
+| UD-Q2_K_XL | 32K | 946 / 35.9 | 948 / 33.1 | 321 / 16.0 | 335 / 19.4 |
+| UD-Q3_K_M | 4K | 1,628 / 40.5 | 1,634 / 33.8 | 402 / 17.2 | 422 / 18.8 |
+| UD-Q3_K_M | 32K | 931 / 35.0 | 934 / 28.4 | 364 / 17.9 | 383 / 17.0 |
+| UD-Q4_K_M | 4K | 1,547 / 40.5 | 1,568 / 32.5 | 379 / 27.1 | 407 / 24.6 |
+| UD-Q4_K_M | 32K | 905 / 32.7 | 912 / 27.6 | 342 / 23.6 | 370 / 21.7 |
+
+The first answer token of a 32K prompt comes after about 34 s, against 84 to 96 s for llama.cpp. At 32K, answers come
+1.3 to 1.7 times as fast as llama.cpp's without MTP and 1.4 to 2.2 times with it; UD-Q4_K_M is the closest (27.6 against
+21.7 tok/s without MTP).
+
+**Accuracy.** The engine's logits (`poly_logits_dump`) against llama.cpp's on the CPU for the same tokens: a
+4,096- and a 32,768-token prompt, then 512 tokens of the same text fed in, 512 predictions each. The loss is the mean
+negative log-likelihood of those 512 tokens; lower is better. The difference is paired over the 512 tokens, with its
+standard error.
+
+| File | Prompt | Same top token as llama.cpp | Mean KL from llama.cpp | Loss on the 512 tokens, llama.cpp / this | Difference (SE, t) |
+| --- | --- | --- | --- | --- | --- |
+| UD-Q2_K_XL | 4,096 | 491 of 512 | 0.0068 | 1.8453 / 1.8456 | +0.0003 (0.0050, +0.07) |
+| UD-Q2_K_XL | 32,768 | 492 of 512 | 0.0093 | 1.5716 / 1.5679 | −0.0037 (0.0068, −0.54) |
+| UD-Q3_K_M | 4,096 | 502 of 512 | 0.0026 | 1.8174 / 1.8155 | −0.0019 (0.0034, −0.56) |
+| UD-Q3_K_M | 32,768 | 496 of 512 | 0.0046 | 1.5554 / 1.5533 | −0.0021 (0.0055, −0.39) |
+| UD-Q4_K_M | 4,096 | 496 of 512 | 0.0035 | 1.8152 / 1.8225 | +0.0073 (0.0043, +1.71) |
+| UD-Q4_K_M | 32,768 | 495 of 512 | 0.0043 | 1.5277 / 1.5360 | +0.0082 (0.0047, +1.76) |
+
+From 2,048 keys, a decode step's attention sums in a different order than below it. With `STRATA_SYCL_ATTN_DEC=0`
+(the earlier kernel) the same test gave the same top token in 2,968 of 3,072 predictions against 2,972, and a mean KL
+lower in 4 of the 6 rows.
+
+**Stopping.** On SIGTERM, SIGINT or SIGHUP the engine stops putting work on the GPU, waits for what is queued, then 1 s
+more, then exits with status 128 plus the signal. Without that wait, a signal during an answer or within a second of
+one ended the process while a copy still read its memory. The xe driver then reported a page fault, sometimes reset
+the GPU, and the next engine started failed with DEVICE_LOST. In the two runs of the speed test above, which stop each engine with SIGTERM, 48 starts of
+`strata-poly` and 18 of llama.cpp left no GPU fault in the kernel log.
+
+**Switches.** All default to the faster path; `=0` takes the earlier one, for checking.
+
+| Switch | Effect of `=0` |
+| --- | --- |
+| `STRATA_SYCL_MMQ_XMX` | The experts' prompt products on integer dot products instead of the XMX engines |
+| `STRATA_SYCL_MMQ_XMX_REG` | The XMX products read their weights through local memory instead of registers |
+| `STRATA_SYCL_MMQ_PARTS` | The K formats' blocks are decoded a step at a time instead of a part at a time |
+| `STRATA_SYCL_MMQ_DENSE` | A prompt's dense products on integer dot products instead of halves |
+| `STRATA_SYCL_MMQ_F16` | No fp16 copies of the dense matrices are kept; each product dequantizes again |
+| `STRATA_SYCL_DENSE_DPAS` | A prompt's large dense products on oneMKL instead of the engine's own DPAS kernel |
+| `STRATA_SYCL_CARD_ROUTE` | The experts of a token are routed on the CPU instead of the GPU |
+| `STRATA_SYCL_ATTN_MKL` | A prompt's attention takes the decode kernel instead of oneMKL's products |
+| `STRATA_SYCL_ATTN_FUSED` | A prompt's attention keeps its scores in memory instead of the fused kernels |
+| `STRATA_SYCL_ATTN_DEC` | A decode step of 2,048 keys or more takes the kernel below 2,048 instead of the one that reads each key once a group |
+| `STRATA_SYCL_GDN_CHUNK` | A prompt's delta-net layers run token by token instead of in chunks |
+| `STRATA_SYCL_GRAPHS` | No recorded launches (SYCL graphs) |
+| `STRATA_SYCL_EXIT_DRAIN` | A signal ends the process at once (see Stopping) |
+| `STRATA_INK_FLASH` | Inkling 2's prompt attention keeps its scores in memory instead of the fused kernel |
+| `STRATA_IDS_GROUP` | A verify window's experts are read again for every row that picks them, instead of once an expert |
+
+`STRATA_SYCL_EXIT_SETTLE_MS` (1000) sets the extra wait after a signal, and `STRATA_SYCL_EXIT_WAIT_S` (10) the time
+after which the process ends anyway. `STRATA_UMA` and `STRATA_UMA_HEADROOM_GIB` work as in the [switch
+reference](#switch-reference).
+
+**Not run.** Other models, other Intel GPUs (Battlemage cards, Lunar Lake, Alchemist), Windows, the
+`strata-sycl-dev` image and oneAPI 2026.1, and pictures.
+
+## Qwen4-35B-A3B on `strata-poly` (experimental)
+
+`strata-poly` runs Qwen4-35B-A3B on SYCL too. It was checked only in Unsloth's UD-Q4_K_XL (both files of the split
+GGUF) and only on an Arc B390 (Panther Lake, 64 GB). The model's draft block (MTP) guesses ahead by default, as on
+the other GPUs; `--no-draft` turns it off. The DFlash2 drafter (`--draft-model` with the folder of
+`Qwen4-35B-A3B-Dflash2`) guesses instead of the draft block, as on the other GPUs. Its tree mode and the DMTP drafter
+have no SYCL code yet. Guesses from earlier repeats (`--lookup`) work as on the other GPUs. It writes
+one answer at a time: `--batch` is refused on SYCL. Build it as [above](#qwen36-35b-a3b-on-strata-poly-experimental). The
+server takes the first file of the model:
+
+```sh
+python terminal/tools/strata_tokenizer.py --gguf Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --out q4-pack
+cat > q4.json <<'EOF2'
+{"exe": "build-poly-sycl/strata-poly", "args": ["--model", "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+ "--max-context", "36864"], "tokenizer": "q4-pack/tokenizer", "model_name": "qwen4-35b-a3b", "backend": "sycl"}
+EOF2
+python terminal/serve/server.py --engine strata --config q4.json --port 8080
+```
+
+The model's 10.7 GB PLE table is read from the file row by row (`--ple-direct`), the default on SYCL. Mapped, its
+speed followed how much of the table the page cache kept: on the B390 the same 4K prompt ran at 628 to 1,185
+tokens/s mapped and at 1,120 to 1,175 read directly, with the same logits. `--ple-mmap` or `STRATA_PLE_DIRECT=0` maps
+it.
+
+**Speed.** Arc B390 (Core Ultra X7 358H, 64 GB), Linux, 2026-12-11: `tools/bench/bench_vs_llama.py` with 3 rounds of
+the 4K and 32K cells, 256 tokens out at temperature 0 and 0.7, `--lookup 0`, with the draft block
+(the default) and with `--no-draft`. Medians of 12 answers at 4K and 6 at 32K, with the lowest and highest:
+
+| Setting | Prompt | Prompt tokens/s | First token | Answer tokens/s |
+| --- | --- | --- | --- | --- |
+| Default | 4K | 1,005 (985 to 1,011) | 4.05 s | 37.0 (35.2 to 41.6) |
+| Default | 32K | 804 (785 to 822) | 39.9 s | 36.5 (35.2 to 39.7) |
+| `--no-draft` | 4K | 1,012 (1,007 to 1,015) | 4.02 s | 28.0 (27.8 to 28.3) |
+| `--no-draft` | 32K | 814 (798 to 826) | 39.4 s | 27.4 (27.3 to 27.4) |
+| `--no-draft STRATA_SYCL_Q4_GDN_CHUNK=1 STRATA_SYCL_Q4_PATTN=1` | 4K | 1,233 (1,226 to 1,242) | 3.30 s | 28.0 (27.8 to 28.2) |
+| `--no-draft STRATA_SYCL_Q4_GDN_CHUNK=1 STRATA_SYCL_Q4_PATTN=1` | 32K | 1,017 (931 to 1,039) | 31.5 s | 27.4 (26.2 to 27.5) |
+| llama.cpp b12887, SYCL FP16, same day, 1 round | 4K | 654 | 6.22 s | 25.6 |
+| llama.cpp b12887, SYCL FP16, same day, 1 round | 32K | 528 | 60.7 s | 21.3 |
+| llama.cpp, its MTP (`--spec-type draft-mtp --spec-draft-n-max 3`), 1 round | 4K | 586 | 6.94 s | 26.4 |
+| llama.cpp, its MTP, 1 round | 32K | 470 | 68.3 s | 21.7 |
+
+At temperature 0 the answers were the same tokens with and without the draft block, and so were the top 5
+probabilities of every token (256 tokens out of a 4K prompt in UD-Q4_K_XL, UD-IQ4_XS and UD-Q2_K_XL, and of a 32K
+prompt in UD-Q4_K_XL).
+
+**With the DFlash2 drafter.** The same machine and script on 2026-12-15, UD-Q4_K_XL, 4 rounds for each setting (two
+server runs of 2 rounds, each running the draft block, then `--no-draft`, then DFlash2). Medians of 8 answers at 4K and 4 at 32K, with the lowest and
+highest. "Guesses kept" counts every answer of the row together.
+
+| Setting | Prompt | Temperature | Prompt tokens/s | First token | Answer tokens/s | Guesses kept |
+| --- | --- | --- | --- | --- | --- | --- |
+| Draft block (the default) | 4K | 0 | 1,006 (1,004 to 1,009) | 4.04 s | 37.5 (36.3 to 39.9) | 673 of 1,021 |
+| `--draft-model Qwen4-35B-A3B-Dflash2` | 4K | 0 | 988 (985 to 990) | 4.12 s | 39.3 (36.7 to 42.7) | 877 of 1,704 |
+| Draft block (the default) | 4K | 0.7 | 1,005 (1,002 to 1,007) | 4.04 s | 36.5 (34.4 to 38.6) | 687 of 981 |
+| `--draft-model Qwen4-35B-A3B-Dflash2` | 4K | 0.7 | 989 (984 to 991) | 4.11 s | 39.0 (35.8 to 41.5) | 893 of 1,752 |
+| Draft block (the default) | 32K | 0 | 793 (793 to 794) | 40.4 s | 38.0 (36.9 to 39.1) | 497 of 746 |
+| `--draft-model Qwen4-35B-A3B-Dflash2` | 32K | 0 | 783 (781 to 786) | 41.0 s | 39.0 (35.7 to 41.5) | 559 of 1,061 |
+| Draft block (the default) | 32K | 0.7 | 820 (818 to 820) | 39.1 s | 36.9 (35.4 to 38.1) | 402 of 562 |
+| `--draft-model Qwen4-35B-A3B-Dflash2` | 32K | 0.7 | 809 (809 to 810) | 39.6 s | 36.0 (34.8 to 44.6) | 516 of 1,047 |
+
+The drafter reads the prompt too, so the first token comes about 2% later. Its window is 2,048 tokens, and at 32K it
+guessed less well than at 4K. At temperature 0 its answers were the same tokens as without guesses, and so were the
+top 5 probabilities of every token (256 tokens out of a 4K and a 32K prompt).
+
+**Accuracy.** The engine's logits (`poly_logits_dump`) against llama.cpp's on the CPU for the same tokens: a
+4,096- or 32,768-token prompt, then 512 tokens of the same text fed in, 512 predictions. The loss is the mean negative
+log-likelihood of those 512 tokens; lower is better. The difference is paired over the 512 tokens, with its standard
+error.
+
+| File | Prompt | Setting | Same top token as llama.cpp | Mean KL from llama.cpp | Loss, llama.cpp / this | Difference (SE, t) |
+| --- | --- | --- | --- | --- | --- | --- |
+| UD-Q4_K_XL | 4,096 | Default | 493 of 512 | 0.0110 | 1.5688 / 1.5715 | +0.0026 (0.0064, +0.41) |
+| UD-Q4_K_XL | 4,096 | `STRATA_SYCL_Q4_GDN_CHUNK=1 STRATA_SYCL_Q4_PATTN=1` | 502 of 512 | 0.0113 | 1.5688 / 1.5653 | −0.0035 (0.0069, −0.51) |
+| UD-Q4_K_XL | 32,768 | Default | 491 of 512 | 0.0159 | 1.2308 / 1.2144 | −0.0164 (0.0086, −1.90) |
+| UD-IQ4_XS | 4,096 | Default | 481 of 512 | 0.0195 | 1.5447 / 1.5372 | −0.0075 (0.0090, −0.83) |
+| UD-Q2_K_XL | 4,096 | Default | 487 of 512 | 0.0079 | 1.5444 / 1.5507 | +0.0063 (0.0054, +1.16) |
+
+With every default switch below at `=0`, the 4,096-token test with UD-Q4_K_XL gave the same logits bytes as the default.
+
+**Switches.** The default ones give the same logits bits with `=0` as without, for checking. The two opt-ins change
+the bits.
+
+| Switch | Default | Effect |
+| --- | --- | --- |
+| `STRATA_SYCL_Q4_GDN_COLS` | 4 | Columns a sub-group of a prompt's delta-net recurrence (2, 4 or 8); `0` one column |
+| `STRATA_SYCL_Q4_ATTN_VAHEAD` | On | `=0`: a prompt's QSA attention loads each value as it adds it, not 8 ahead |
+| `STRATA_SYCL_Q4_DEFER_GR` | On | `=0`: a prompt layer writes its residual at once, not in the next layer's read |
+| `STRATA_SYCL_Q4_GR_NO_XN` | On | `=0`: a prompt's HC norm writes its normalized rows, not only their scale |
+| `STRATA_SYCL_QUANTIZE_ONCE` | On | `=0`: a prompt's input is quantized again for each product that reads it |
+| `STRATA_SYCL_MMQ_SWIGLU` | On | `=0`: the experts' gate/up product and SwiGLU are two launches |
+| `STRATA_SYCL_MMQ_PRE` | On | `=0`: the XMX expert products read their weights two blocks ahead in every format |
+| `STRATA_SYCL_GEMV_SG` | On | `=0`: one token's BF16 and F32 products on the work-group kernel |
+| `STRATA_SYCL_Q4_SPLIT_VIEW` | On | `=0`: a prompt's delta-net layers copy the two parts of their projection apart before reading them |
+| `STRATA_SYCL_Q4_IDX_BATCH` | On | `=0`: a prompt's QSA indexer scores one token and block at a time, not 8 tokens at once |
+| `STRATA_SYCL_GEMV_PICK` | On | `=0`: the BF16 and F32 products of several tokens on the work-group kernel, and of one token with fewer than 256 outputs too |
+| `STRATA_SYCL_MMVQ_SPLIT` | On | `=0`: a guess window's dense products keep all of its tokens in one work-group |
+| `STRATA_SYCL_DF2_ATTN_PAIR` | On | `=0`: the DFlash2 drafter's attention loads its keys once for each group of 4 heads, not once for 8 |
+| `STRATA_POLY_DF2_BATCH_TC` | On | `=0`: the DFlash2 drafter's products for a prompt on the vector units, not the XMX engines (other guesses, the same text) |
+| `STRATA_SYCL_Q4_GDN_CHUNK` | Off | `=1`: a prompt's delta-net layers in chunks |
+| `STRATA_SYCL_Q4_PATTN` | Off | `=1`: a prompt's QSA attention on FP16 XMX products |
+| `STRATA_SYCL_MOE_HALF` | Off | `=1`: the experts' down products write halves |
+
+**Not run.** The speed of the other Qwen4 files, DFlash2 with the other Qwen4 files, other Intel GPUs, Windows, and
+oneAPI 2026.1.
+
+## Inkling 2 Mini on `strata-poly` (experimental)
+
+The four files setup offers for Inkling 2 Mini ([BACKENDS.md](BACKENDS.md#inkling-2-mini-one-card)): Unsloth's
+UD-Q4_K_XL, UD-Q3_K_XL and UD-Q2_K_XL, and ISTA-DASLab's GSQ-RCO IQ3_S, with or without the DFlash2 drafter
+(`Inkling-2-Mini-DFlash2-mix.safetensors`), on an Arc B390 with all experts in its memory. Build as for Qwen3.6
+above. Run it the same way, with the drafter in the engine's arguments:
+
+```sh
+python terminal/tools/strata_tokenizer.py --gguf Inkling-2-Mini-UD-Q2_K_XL.gguf --out ink-pack
+cat > ink.json <<'EOF'
+{"exe": "build-poly-sycl/strata-poly", "args": ["--model", "Inkling-2-Mini-UD-Q2_K_XL.gguf", "--max-context", "36864",
+ "--draft-model", "Inkling-2-Mini-DFlash2-mix.safetensors"],
+ "tokenizer": "ink-pack/tokenizer", "model_name": "inkling-2-mini", "backend": "sycl"}
+EOF
+python terminal/serve/server.py --engine strata --config ink.json --port 8080
+```
+
+With the drafter on, a greedy answer has the same tokens as without it.
+
+**Accuracy.** The engine's logits (`poly_logits_dump --format raw`) against llama.cpp b12887's on the CPU for the
+same tokens: a 4,096-token prompt, then 512 tokens of the same text fed in, 512 predictions each. The loss is the
+mean negative log-likelihood of those 512 tokens; lower is better.
+
+| File | Same top token as llama.cpp | Mean KL from llama.cpp | Loss, llama.cpp / this | Difference (SE, t) |
+| --- | --- | --- | --- | --- |
+| UD-Q4_K_XL | 498 of 512 | 0.0044 | 1.4302 / 1.4296 | −0.0006 (0.0054, −0.11) |
+| UD-Q3_K_XL | 497 of 512 | 0.0042 | 1.4434 / 1.4388 | −0.0045 (0.0044, −1.04) |
+| UD-Q2_K_XL | 492 of 512 | 0.0052 | 1.4835 / 1.4839 | +0.0003 (0.0048, +0.07) |
+| GSQ-RCO IQ3_S | 493 of 512 | 0.0054 | 1.4551 / 1.4536 | −0.0015 (0.0056, −0.27) |
+
+**Not on SYCL yet.** FP8 and q8_0 / q4_0 caches (`--kv`), the DSpark drafters, the image tower, and the fused
+`ink_ctrl_up_gate` (the engine takes separate launches there). `ctest -L inkling` runs Inkling 2's kernel test
+(`poly_sycl_inkling2_test`); the checks of what is not on SYCL yet are skipped, with the reason.
+
 ## The SYCL port (`sycl/`)
 
 **Layout.** `engine/sycl/src` and `engine/sycl/include` mirror the tree and hold only the files the port changes; `engine/sycl/CMakeLists.txt` takes every
 other source from the original location. `sycl/include/dpct/` is the vendored SYCLomatic helper library.
+
+**Battlemage GDN prefill.** On Level Zero Battlemage, the 128-wide GDN recurrence with 16 key heads and 48 value heads pairs successive inputs from 128 tokens. From 512 rows, eligible GDN layers also share projection weights across four tokens, fuse convolution with Q/K normalization, and combine residual writeback with RMSNorm. The projection requires 48 outputs, 2,560 input columns, output stride 96 and a multiple of four rows. The residual uses aligned FP32 buffers and the supported four-stream BF16 layout. Other shapes retain their ordinary paths. Explicit `STRATA_GDN_CONV_SERIAL` and `STRATA_GDN_CONVL2` settings take precedence for convolution. The recurrence override below controls the recurrence only.
 
 **How it is made, so it can be redone.**
 
@@ -344,7 +604,7 @@ other source from the original location. `sycl/include/dpct/` is the vendored SY
    their meaning, ggml lookup tables as plain `static const` arrays.
 4. `engine/sycl/tools/build.sh` configures and builds with icpx inside the image. Two compiler flags are load-bearing:
    `-fp-model=precise` (icpx defaults to a fast model) and `-cl-fp32-correctly-rounded-divide-sqrt` for the device compiler. The
-   Arc's fp32 divide is not correctly rounded by default, and Strata's quantizers are byte-exact against ggml through `amax / 127`.
+   Arc's fp32 divide is not correctly rounded by default, and PolyStrata's quantizers are byte-exact against ggml through `amax / 127`.
 
 **What the port had to get right.**
 
@@ -378,6 +638,21 @@ prefill path (`moe_mmq.cu`) is not built. `--peer-device` (a second GPU as an ex
 message. The sm_90 thread-block-cluster sampler and QSA top-k have no SYCL counterpart. Images on the llama.cpp config are not wired;
 on the SYCL port they are ([Pictures](#pictures-on-an-arc)).
 
+## Routed expert prefill on Battlemage
+
+The SYCL engine selects these paths automatically on a Level Zero Battlemage GPU when the request qualifies.
+
+| Setting | Automatic behavior and how to disable it |
+| --- | --- |
+| `STRATA_SYCL_BMG_ROUTED_EXPERTS` | Group routed rows, dequantization and expert projections. Where available, TLA kernels fuse gate/up and SwiGLU or project directly from the packed expert weights. Set to `0` to use the previous expert path and disable the window. |
+| `STRATA_SYCL_BMG_EXPERT_WINDOW` | With routed experts and the TLA expert build enabled, share compressed weights across adjacent eligible chunks. Set to `0` to process one chunk at a time while keeping eligible grouped projections. Checkpoints can split a window. Set `STRATA_TRACE=1` to log the actual chunk lengths. |
+
+A single unbatched run can select one Battlemage GPU even when other GPUs are visible. The paired walk requires 48 native expert layers, 512 experts with top-10 routing, 2,560 input columns, 640 feed-forward columns, and an 8,192-token chunk plan. It serves a streamed model whose expert cache does not hold all experts. Eligible layers use IQ2_XXS, IQ2_S or IQ1_M gate/up and Q2_0 down. A second chunk needs at least 4,096 rows. Shorter tails run individually.
+
+For a portable or Battlemage AOT build with Level Zero, `-DSTRATA_SYCL_TLA_EXPERT_GU=AUTO` (default) uses local sycl-tla headers from `STRATA_SYCL_TLA_DIR` or `engine/third_party/sycl-tla`. Use `ON` to require the kernels at configure time or `OFF` to omit them even with the headers present. This build option is independent of prompt attention. The row-count rules for combining gate/up and down GEMMs were checked with icpx 2026.1.1 and oneMKL 2026.1.0. When changing oneMKL, rerun the oneMKL split/merged, direct and gate/up byte-parity tests against the installed library and check windowed generations against the unmodified engine.
+
+The paired walk can borrow fewer expert-cache slots. For full host-mirror coverage, set `STRATA_LEND_MIRROR` to cover the loan reported at startup.
+
 ## Switch reference
 
 All are environment variables for the engine. Put them in the config's `"env"` block. Defaults are for the current engine.
@@ -385,14 +660,18 @@ All are environment variables for the engine. Put them in the config's `"env"` b
 | Switch | Default | Effect |
 | --- | --- | --- |
 | `STRATA_VERIFY_NO_HOST` | 1 (`strata-sycl.sh`); 0 on `i915` | See above |
-| `STRATA_MIRROR_MIB` | Free RAM less 4 GiB | Size of the pinned host mirror for experts without a VRAM slot. Set `0` on a layer split where the mirror would not be used. |
+| `STRATA_MIRROR_MIB` | Free RAM less 4 GiB. On an integrated GPU: none with `--expert-cache auto`, the pool's rest less `--vram-reserve-mib` with a cache size you give | Size of the pinned host mirror for experts without a VRAM slot. Set `0` on a layer split where the mirror would not be used. |
+| `STRATA_UMA` | From the device | `1` / `0`: plan the GPU as one that shares the system's RAM (an integrated GPU), or as a card. Linux. See [INTEL_ARC.md](INTEL_ARC.md#integrated-arc-gpus-the-b390-panther-lake) |
+| `STRATA_UMA_HEADROOM_GIB` | 6 | On such a GPU, the GiB of RAM the engine leaves free when it sizes its cache |
 | `STRATA_PF_XMX` | 2 on Alchemist | Grouped XMX expert launch; `0` off, `1` dequantize first |
 | `STRATA_GDN_XE` | On for Alchemist | Sub-group GDN recurrence |
+| `STRATA_SYCL_GDN_PREFILL_REG_QK` | Automatic on Level Zero Battlemage for the 128-wide, 16-key/48-value-head recurrence at 128 or more tokens | Load two consecutive inputs into subgroup registers and update the FP32 state in token order. Unset enables automatic selection. A value beginning with `1` requests the register kernel on supported inputs. Other explicit values, including `0`, an empty string, `on` and `true`, select the original column kernel. |
 | `STRATA_COPY_ENGINE` | On for Battlemage | Expert copies on the copy engine |
+| `STRATA_INTEL_GEN` | From the device | `battlemage`, `alchemist` or `unknown`: the generation whose kernels and defaults the GPU gets. An Xe3 GPU (Panther Lake: the Arc B390) is classed with Battlemage; `unknown` gives it the generic kernels. |
 | `STRATA_PREFILL_MMQ` | `auto` on Battlemage | Fused int8 prompt experts |
 | `STRATA_PREFILL_STREAM_ALL` | On when VRAM holds more than 90% of the (layer, expert) pairs | Copy every expert the cache does not hold, layer by layer; `=0` / `=1` force it |
 | `STRATA_PREFILL_FIRST` | 256 if the cache holds every expert, else 0 | Tokens in the short first prompt chunk |
-| `STRATA_LEND_MIRROR` | On | Mirror the experts in the last 10% of cache slots; `=0` off |
+| `STRATA_LEND_MIRROR` | On; off on an integrated GPU, where an automatic cache also needs `STRATA_MIRROR_MIB` for it | Mirror the experts in the last 10% of cache slots; `=0` off, `=N` the last N slots |
 | `STRATA_VERIFY_LEAN` | On | Decode graph without unanswered nodes; `=0` off |
 | `STRATA_FILL_SERIAL=1` | Off | The old serial expert-cache fill (the pipelined fill is the default) |
 | `STRATA_MMVQ_A2=0`, `STRATA_MMVQ_WIDE_32=0` | On | Restore the older matvec kernels |
@@ -414,7 +693,7 @@ log (debugging stories, per-merge notes, planned-item lists) was dropped; the nu
 > **Measured on:** Arc Pro B70 32 GB (xe), PCIe 3.0 x8, Ubuntu 24.04, Coder IQ1_M, 32K context, INT8 KV, the SYCL port,
 > engine 0.1.31-sycl (2026-10-01), against llama.cpp SYCL (2026-09-29, q8_0 KV).
 
-| | NVIDIA (RTX 5070, Strata) | Intel Arc, SYCL port | Intel Arc, llama.cpp |
+| | NVIDIA (RTX 5070, PolyStrata) | Intel Arc, SYCL port | Intel Arc, llama.cpp |
 | --- | --- | --- | --- |
 | Decode, Coder IQ1_M | 44-51 tok/s | 78.2 tok/s (19-token prompt), 75.7 (2,184-token prompt); 48-72 through the API | 23-25 tok/s |
 | Prompt | about 1,870 tok/s | 790 tok/s at 2,184 tokens, 1,117 at 40K, 888 at 128K, 757 at 256K | about 150 tok/s (424 at 105K) |

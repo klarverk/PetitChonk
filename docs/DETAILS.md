@@ -1,29 +1,29 @@
-# Strata engine and server reference
+# PolyStrata engine and server reference
 
-This page is the technical reference for the Qwen engine and its server: measured speed, the HTTP API, the settings in
-`strata-<model>.json`, memory modes and the speed switches. It is for people who run Strata from a source checkout, tune
-an installation or connect their own software. It describes the current release. Dated measurements are in
-[History / older measurements](#history--older-measurements) at the end.
+This page is the technical reference for the engines and their server: measured speed, the HTTP API, the settings in
+`strata-<model>.json`, memory modes and the speed switches. It is for people who tune an installation or connect their own
+software. The engine sections are about the Qwen3.8-Flash-Next engine (`strata`) unless they say strata-poly, PolyStrata's
+own engine for the other models; those models and their measurements are in [BACKENDS.md](BACKENDS.md). Dated measurements
+are in [History / older measurements](#history--older-measurements) at the end.
 
 New here? Start with the [README](../README.md). Installing is in [INSTALL.md](INSTALL.md), the models are in
 [MODELS.md](MODELS.md), common problems are in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 > **On this page:** [Quick start](#quick-start) · [Speed](#speed-measured) · [Which model?](#which-model) ·
 > [Windows](#windows) · [Linux](#linux) · [Memory modes](#memory-modes) · [Sharing the GPU](#sharing-the-gpu-with-other-programs-optional) ·
-> [API](#using-it) · [MCP tools](#tools-from-mcp-servers) · [MCP server](#manage-strata-from-your-ai-assistant-mcp-server) ·
+> [API](#using-it) · [MCP tools](#tools-from-mcp-servers) · [MCP server](#manage-polystrata-from-your-ai-assistant-mcp-server) ·
 > [Images](#images-vision) · [Speed settings](#speed-settings) · [CPU workers](#cpu-workers-and-thread-placement) ·
 > [Per-card defaults](#rtx-30-series-sm_86-and-tesla-p100-sm_60-bitwise-decode-switches-on-by-default) ·
 > [Troubleshooting](#troubleshooting) · [How it works](#how-it-works) · [Credits](#credits-and-licenses) ·
 > [History](#history--older-measurements)
 
-**Which flags go where.** `strata launch` has its own flags (`strata launch --help`). The engine and server flags below go
-in the `"args"` list of `strata-<model>.json` (source setup writes it) or on the `terminal/serve/server.py` command line.
-`START-HERE.bat`, `SETUP.bat`, `./setup.sh` and `run-<model>` exist only in a [source checkout](SOURCE_INSTALL.md). An
-installed app has none of them.
+**Which flags go where.** Setup's own flags go on the `START-HERE.bat` or `./setup.sh` line (`--help` lists them). The
+engine and server flags below go in the `"args"` list of `strata-<model>.json` (setup writes it, in the `terminal` folder) or
+on the `terminal/serve/server.py` command line.
 
 ## Quick start
 
-1. Install and start a model: [INSTALL.md](INSTALL.md) (app or Terminal) or [SOURCE_INSTALL.md](SOURCE_INSTALL.md).
+1. Install and start a model: [INSTALL.md](INSTALL.md).
 2. Check that the server answers. The default address is `http://127.0.0.1:8080`:
 
    ```sh
@@ -32,7 +32,7 @@ installed app has none of them.
      -d '{"model": "strata", "messages": [{"role": "user", "content": "Write a haiku about GPUs."}], "max_tokens": 512}'
    ```
 
-3. Point your app at `http://127.0.0.1:8080/v1` with any API key, or run `strata connect` to list the apps Strata can configure.
+3. Point your app at `http://127.0.0.1:8080/v1` with any API key ([connecting apps](#connecting-apps)).
 4. Change a setting by editing `strata-<model>.json` and restarting. Setup rewrites the file when you run it again and
    keeps the keys it does not manage.
 
@@ -105,34 +105,51 @@ for IQ3_XXS and keep its context at 128K or less). With 48 GB only Q2_0 and IQ2_
 
 [ISTA-DASLab's expert-pruned release](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF) keeps 256 of
 each layer's 512 experts (10 still active per token), chosen on code, agent and vision data. Shard 1 is 29.6 GB (23 GB of
-experts in RAM), so it runs on 32 GB of RAM. Images work. Install it with `strata launch --family coder`
-(from a source checkout: `START-HERE.bat --setup --family coder`). Details: [MODELS.md](MODELS.md#coder).
+experts in RAM), so it runs on 32 GB of RAM. Images work. Install it with `START-HERE.bat --setup --family coder`
+(Linux: `./setup.sh --setup --family coder`). Details: [MODELS.md](MODELS.md#coder).
 
 ### Or: Swift 1.5 (a fine-tune that thinks shorter)
 
 [Swift 1.5](https://huggingface.co/ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF) is UkisAI's fine-tune. It has the same
 architecture and speed as the original, its own vision encoder, and thinks for fewer tokens. Its authors recommend IQ2_XS.
-The license is the Swift Open License 1.0. Install it with `strata launch --family swift --model iq2_xs`
-(from a source checkout: `START-HERE.bat --setup --family swift --model IQ2_XS`). Details: [MODELS.md](MODELS.md#swift-15).
+The license is the Swift Open License 1.0. Install it with `START-HERE.bat --setup --family swift --model IQ2_XS`
+(Linux: `./setup.sh --setup ...`). Details: [MODELS.md](MODELS.md#swift-15).
 
 <a id="experimental-unsloths-ud-q4_k_xl"></a>
 
 ### Unsloth's UD-Q4_K_XL
 
 A 4-bit quantization of the same model (111 GB, 72 GiB of experts). Install it with `--family unsloth --model UD-Q4_K_XL`
-(RAM budget: your RAM less 24 GB, the rest read from the SSD). What it does and the manual workflow are in
+(RAM budget: your RAM less 17 GB, 47 on 64 GB, the rest read from the SSD; the Strata project's app, with "Leave 20% for my work", keeps the earlier RAM less 24 GB, 40 on 64 GB: 16.6 GiB free
+of 64 against 9.3 GiB, decode 57.7 against 84.2 tok/s). What it does and the manual workflow are in
 [UNSLOTH_Q4.md](UNSLOTH_Q4.md).
 
 ---
 
 ## Windows
 
-On Windows the source wrapper is `START-HERE.bat` ([source installation](SOURCE_INSTALL.md#from-source-windows)). For a
-released app, run its installer and open Strata from the Start menu. For the Terminal, use `strata launch`. Watch the
-setup plan and the startup log for what is actually chosen on your machine, and see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
-if a component is missing.
+On Windows setup is `START-HERE.bat` ([INSTALL.md](INSTALL.md#windows)); building the engine yourself is in
+[SOURCE_INSTALL.md](SOURCE_INSTALL.md#from-source-windows). Watch the setup plan and the startup log for what is actually
+chosen on your machine, and see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) if a component is missing.
 
-Terminal chat from a checkout: `terminal\.venv\Scripts\python terminal\tools\chat.py`.
+```
+START-HERE.bat --setup                          install another model, or change context / images
+START-HERE.bat --model IQ2_XS --context 32768 --vision yes --yes     no questions
+START-HERE.bat --gguf-dir D:\models\IQ2_XS      use GGUF files you already have
+START-HERE.bat --custom-gguf D:\models          install one custom GGUF: a file, or a folder of its shards
+START-HERE.bat --data-dir E:\PolyStrata-data    keep the model files somewhere else
+START-HERE.bat --port 8081                      another port
+START-HERE.bat --gpu 1                          another GPU, numbered as nvidia-smi does (asked when several can be used)
+START-HERE.bat --calibrate                      tune the engine for this PC (about 15-30 minutes, longer on a slow card), then start
+```
+
+With more than one model installed, it asks which one to start; `terminal\run-<model>.bat` starts one directly. The
+model files (70-120 GB) go to a `PolyStrata-data` folder next to the PolyStrata folder, and setup remembers that place
+for every PolyStrata folder on the PC (`%APPDATA%\PolyStrata\settings.json`; `~/.config/polystrata/settings.json` on
+Linux). Every option: [INSTALL.md](INSTALL.md#options-without-questions).
+
+Terminal chat from a checkout: `terminal\.venv\Scripts\python terminal\tools\chat.py`, or `python polystrata.py --model
+<name>` ([INSTALL.md](INSTALL.md#the-terminal)).
 
 ### Tuning for your PC (`--calibrate`)
 
@@ -181,20 +198,23 @@ large pages were refused. `terminal\tools\windows\enable_large_pages.ps1` (run a
 
 ## Linux
 
-These notes are for **source setup**. Normal installs use [the Terminal or AppImage](INSTALL.md).
-
 ```bash
 ./setup.sh
 ```
 
-Source setup offers choices for the detected machine and can install missing Debian or Ubuntu dependencies with `sudo apt`.
+Setup offers choices for the detected machine and can install missing Debian or Ubuntu dependencies with `sudo apt`.
 It starts the server on `http://127.0.0.1:8080` unless you configure another address or port. Later runs of `./setup.sh`
-or `./run-<model>.sh` start the model directly. The options are the same as on Windows (`./setup.sh --setup`,
+or `terminal/run-<model>.sh` start the model directly. The options are the same as on Windows (`./setup.sh --setup`,
 `--model Q2_0 --yes`, `--gguf-dir /data/Q2_0`). Terminal chat: `terminal/.venv/bin/python terminal/tools/chat.py`. Building from git and trying a pull
 request: [SOURCE_INSTALL.md](SOURCE_INSTALL.md#build-from-git-on-linux-to-try-a-pull-request-or-change-the-code).
 
-- **Updating:** `git pull`, then `./setup.sh`. It compiles the engine again when its source changed. If the compile
-  fails, it says so and starts the engine you had.
+- **Ready-made engine:** on an x86-64 PC with an NVIDIA card, setup downloads the release's Linux engine (strata-poly and
+  the picture reader, CUDA 13) with NVIDIA's CUDA libraries from pip, as on Windows. It needs glibc 2.34 and GCC 12's
+  libstdc++ or newer (Ubuntu 22.04, Debian 12 and later). When the release has none for your checkout's source or
+  card, or it does not start on your system, setup compiles the engine instead (`--build` always compiles).
+- **Updating:** `./setup.sh --update` (it runs `git pull` first), or `git pull` and then `./setup.sh`. When the engine's
+  source changed it takes the release's ready-made engine of that source, or compiles it when there is none. If the
+  compile fails, it says so and starts the engine you had.
 - **Other distributions** (Arch, Fedora and others): install the C++ compiler and the CUDA Toolkit 13 with your package
   manager first (Arch: `sudo pacman -S base-devel cuda`). Setup finds `nvcc` on `PATH`, in `/usr/local/cuda*` and in
   `/opt/cuda*`.
@@ -213,13 +233,13 @@ not faster by itself. Hugging Face limits anonymous requests per IP address and 
 you can fetch the file with the `hf` command, optionally after `hf auth login`, and give the folder to setup:
 
 ```bash
-uvx hf auth login            # optional: your own Hugging Face account; Strata does not read or send this token
+uvx hf auth login            # optional: your own Hugging Face account; PolyStrata does not read or send this token
 uvx hf download agentionai/Qwen3.8-Flash-Next-Gyro-GGUF Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf \
     --revision 1ada08422e404aca51ab9df665f089f34c419c6b --local-dir /data/gyro-s
-./setup.sh --gguf-dir /data/gyro-s       # Windows: SETUP.bat --gguf-dir D:\gyro-s
+./setup.sh --gguf-dir /data/gyro-s       # Windows: START-HERE.bat --gguf-dir D:\gyro-s
 ```
 
-Use the file names and the revision setup shows for your model (the revision above is the one this version pins for Gyro-S: another version of Strata may pin another).
+Use the file names and the revision setup shows for your model (the revision above is the one this version pins for Gyro-S: another version of PolyStrata may pin another).
 Keep the file's original name. Setup finds the files in `--gguf-dir`, checks their SHA-256 and does not download them again; a file that does not match the published one is
 reported and, for files in your own folder, never deleted. Without `uvx`, `pip install -U huggingface_hub` gives the same `hf` command.
 
@@ -239,6 +259,53 @@ Every object has `"schema_version": 1` and an `"event"`:
 | `done` | `exit_code`, `run_config` | the last line of a run that ends by itself: `run_config` is the absolute path of the `strata-<model>.json` setup wrote (null if it wrote none) |
 
 New fields may be added to an event; a reader should ignore fields it does not know.
+
+### All of the card's VRAM on a card without a display (`--vram-physical`)
+
+On Windows the system gives each program a budget of graphics memory, and the free figure CUDA reports is what is left
+of that budget, not what the card has. On a laptop whose screen runs on the processor's graphics, the NVIDIA card
+drives no display, yet the budget still leaves part of it unused: on an RTX 4060 Laptop 8 GB the budget was 7,188 of
+8,188 MiB, and the engine filled the card to about 7.1 GB where llama.cpp reached about 7.7 GB
+([#579](https://github.com/simplexai-labs/PolyStrata/issues/579)). A 6 GB RTX 4050 Laptop showed that the memory past
+the budget is real VRAM: written at full speed (160 to 190 GB/s) for two minutes, and none of it moved to system RAM.
+
+`--vram-physical` (strata-poly, Windows, NVIDIA; `STRATA_VRAM_PHYSICAL=1`) reads the card's own free VRAM from the
+NVIDIA driver (NVML, the figure `nvidia-smi` shows) and sizes the expert cache from it, with `--kv-whole` or with
+`--vram-pool`. The runtime check that gives experts back when VRAM runs short reads the same figure, so the cache is
+not shrunk back to the budget later. `--vram-reserve-mib` (256 MiB at least) stays free on the card, as without the
+switch. `--vram-pool-physical` and `STRATA_VRAM_POOL_PHYSICAL=1`, the earlier names, do the same.
+
+Measured on that RTX 4060 Laptop 8 GB (display on the processor's graphics) with Qwen4-35B-A3B UD-IQ4_XS, 128K context,
+q8_0 attention cache, `--vram-reserve-mib 256`, a 3,618-token prompt and 150 tokens written:
+
+| | Without | With `--vram-physical` |
+|---|---|---|
+| `--kv-whole`: experts in VRAM | 1,278 (2.0 GiB) | 1,612 (2.6 GiB) |
+| `--kv-whole`: most VRAM used (`nvidia-smi`) | 7,127 MiB | 7,773 MiB |
+| `--vram-pool`: experts in VRAM | 2,262 (3.6 GiB) | 2,733 (4.3 GiB) |
+| `--vram-pool`: most VRAM used (`nvidia-smi`) | 6,989 MiB | 7,755 to 7,763 MiB |
+| `--vram-pool`: prompt read, three runs | 613, 641, 674 tokens/s | 658, 672, 670 tokens/s |
+| `--vram-pool`: writing, three runs | 47.8, 48.3, 46.1 tokens/s | 48.1, 50.3, 49.8 tokens/s |
+
+Writing speed moves from run to run with how many guessed tokens come out right, so read it as no slower, not as a
+fixed gain.
+
+With `--vram-pool`, Windows would not map the last 186 MiB of the VRAM the engine had set aside at the start, once
+the engine was past its budget. The card had that memory: the same amount set aside again at that moment was
+written at full speed (241 GB/s). So the engine sets those pieces aside again, once, and says so in the log:
+
+```
+strata-poly: --vram-physical: Windows would not map 186 MiB of the pool's handles for the expert cache; 186 MiB made again
+```
+
+Use it only on a card that drives no display. A card with a screen on it needs the budget: past it, Windows moves
+memory to system RAM and the answers slow down. If NVML does not answer, the engine says so and keeps CUDA's figure.
+On an AMD card under Windows the switch ignores the budget as before, but the free figure stays the driver's own.
+The start log says which figures it read:
+
+```
+strata-poly: --vram-physical: the card's free VRAM is read from NVML: ... of 8188 MiB free now (CUDA's figure, capped by the Windows budget: ... MiB)
+```
 
 ## Memory modes
 
@@ -308,6 +375,8 @@ When experts are read from GGUF files in place, Linux runs three things by defau
 | io prefetch | `STRATA_IO_PREFETCH=1` (`0` = off) | I/O threads read the layer's uncached experts and the router-predicted ones of the next layers with whole-blob `pread`s into the page cache. Tunables: `STRATA_LOOKAHEAD_K`, `STRATA_IO_PREFETCH_DEPTH` (2), `STRATA_IO_PF_THREADS` (8), `STRATA_IO_PF_STAGE=1`, `STRATA_IO_PF_AHEAD=0`. |
 | Decode gate | `STRATA_IO_PF_GATE=1` (`0` = off) | Every 16 decode windows the read-ahead is judged. It runs only while the page cache has room for the experts (off below 0.55, on above 0.65: `STRATA_IO_PF_GATE_LO` and `_HI`) and while it pays (`STRATA_IO_PF_GATE_USEFUL`). |
 
+A closure for low prefetch benefit retries after 256 decode windows while capacity stays at or above the low watermark. A capacity drop below that watermark cancels the retry; reopening then requires the high watermark to be exceeded.
+
 For an `experts.bin` pack, io prefetch and the gate switch on when the page cache has room for at least 55% of the experts
 (the tightest cgroup limit or `MemAvailable`, asked once at start). Below that the pack reads as before and the log says so;
 `STRATA_IO_PREFETCH=1` forces it. The container RAM check counts a cgroup's clean page cache as available. The startup log
@@ -317,6 +386,28 @@ memory pressure reset the GPU in most runs; with `--adapt-every 100000` there we
 The weights and the MTP draft files are asked for ahead of their reads at start (madvise and `posix_fadvise` WILLNEED, 128 KiB
 steps), which matters on a slow drive: `STRATA_READ_AHEAD=0` turns it off, `STRATA_FILL_AHEAD=N` sets how many fill pairs
 are requested ahead (default 256).
+
+**Sequential read-ahead on the mapped experts (Linux, opt-in).** `STRATA_EXPERTS_SEQ_READAHEAD=1` marks the mapped expert
+files (`experts.bin`, or the GGUF shards in place) `MADV_SEQUENTIAL` when they are mapped. When the experts outside the GPU
+are much larger than the file cache, the kernel can stop reading ahead on the mapping: each page fault then reads one 4 KiB
+page, and a prompt waits on hundreds of thousands of small reads. With the variable each fault reads the drive's read-ahead
+window. The answers are the same. Measured on one PC: RX 6900 XT 16 GB, Ryzen 9 9950X, 32 GB RAM, Gyro-M (a 29.9 GiB
+`experts.bin` on two NVMe SSDs in RAID0), Linux 7.2, `--adapt-swaps 0`, a cold page cache before each run, the same binary
+with and without the variable (2 runs without, 4 with):
+
+| | Without | With |
+| --- | ---: | ---: |
+| Five follow-up turns of 650 to 970 new tokens | 65.2 / 76.2 s | 23.5 to 28.4 s |
+| One follow-up turn | 5.7 to 28.6 s | 4.4 to 6.3 s |
+| Major page faults in one follow-up turn | 15,000 to 1,350,000 | 73,000 to 115,000 |
+| A 20K-token first prompt | 31.0 / 31.9 s | 23.9 to 32.4 s |
+| An 800-token answer at 24K context | 32.8 / 43.9 tok/s | 42.0 to 52.2 tok/s |
+
+Without the variable a turn took about 6 s while the kernel kept reading ahead (about 15,000 faults) and 15 to 29 s once it
+stopped (0.5 to 1.35 million); in two more runs without it the first prompt took 28.6 s with 60,000 faults and 120.5 s with
+7.6 million. With adaptive swaps on (the default) that PC stopped long sessions with and without the variable (#4566), so
+these runs had them off. Not measured: a PC whose file cache holds the experts, a slower drive (the decode's scattered
+misses also read a whole window there).
 
 The prompt chunk follows the host's memory (Linux, file tier, on by default). When the page cache is smaller than the file
 set, a planner picks the chunk and ring with the fewest predicted bytes read per prompt from the RAM copy, the page cache that
@@ -354,7 +445,7 @@ that reads this line must accept `ms/window = adapt wait` for a serial run.
 | --- | --- |
 | `--mtp` | Use the model's MTP draft layer (setup passes it). The server also runs without it: drafts then come from the suffix and prompt-lookup drafter only, every token is still verified, and the draft layer's ~0.7-1 GiB of VRAM goes to the expert cache. |
 | `--spec N`, `--spec-min-p P` | Draft depth and the confidence needed to add a guess. Setup's default is `--spec 4 --spec-min-p 0.5`. |
-| `--draft-vocab en\|cyrillic\|fr\|latin` (setup) | The draft layer can only propose tokens from a subset of the vocabulary. The default subset includes every Chinese, Japanese and Korean token. `en` keeps the English and code subset (~110 MiB less VRAM, English 1-2% faster, CJK gets almost no drafts). `cyrillic` and `fr` add those scripts; `latin` adds German, Spanish, French and Polish together. With no choice, Strata picks `cyrillic` or `latin` by itself when the languages of this computer (display language, regional format, keyboards) are Cyrillic or Latin-script and none of them is Chinese, Japanese or Korean; the pick is made at every start and written nowhere, and a choice you make always wins. On an RTX PRO 5000 (IQ3_S), default file -> chosen file, tok/s: Russian 180.0 -> 227.6 (`cyrillic`); German 211.7 -> 233.6, Spanish 220.1 -> 244.5, French 221.9 -> 249.1, Polish 188.4 -> 203.2 (`latin`); English 265.2 with the default, 266.0 with `latin`, 266.6 with `cyrillic`; Chinese 238.4 -> 199.2 and Japanese 222.2 -> 194.4 with `latin`, which is why any Chinese, Japanese or Korean signal keeps the default. `terminal/tools/draft_vocab.py` builds and inspects subsets. |
+| `--draft-vocab en\|cyrillic\|fr\|latin` (setup) | The draft layer can only propose tokens from a subset of the vocabulary. The default subset includes every Chinese, Japanese and Korean token. `en` keeps the English and code subset (~110 MiB less VRAM, English 1-2% faster, CJK gets almost no drafts). `cyrillic` and `fr` add those scripts; `latin` adds German, Spanish, French and Polish together. With no choice, PolyStrata picks `cyrillic` or `latin` by itself when the languages of this computer (display language, regional format, keyboards) are Cyrillic or Latin-script and none of them is Chinese, Japanese or Korean; the pick is made at every start and written nowhere, and a choice you make always wins. On an RTX PRO 5000 (IQ3_S), default file -> chosen file, tok/s: Russian 180.0 -> 227.6 (`cyrillic`); German 211.7 -> 233.6, Spanish 220.1 -> 244.5, French 221.9 -> 249.1, Polish 188.4 -> 203.2 (`latin`); English 265.2 with the default, 266.0 with `latin`, 266.6 with `cyrillic`; Chinese 238.4 -> 199.2 and Japanese 222.2 -> 194.4 with `latin`, which is why any Chinese, Japanese or Korean signal keeps the default. `terminal/tools/draft_vocab.py` builds and inspects subsets. |
 | `--lookup-chain-min M`, `--mtp-hnorm stream`, `--mtp-draft-vocab FILE` | Finer controls: the shortest context match `--lookup-chain` extends (default 3), one norm per stream, and a token subset of your own. |
 
 When the start stops with "the draft head does not fit" (a 12 GB card with a long context), the engine says how much it needs
@@ -370,7 +461,7 @@ the engine args. `--pcie-frac 0` costs decode speed, so keep it for A/B runs.
 
 ## Sharing the GPU with other programs (optional)
 
-By default the model stays loaded until you close Strata. Three server options, all off by default and also keys in
+By default the model stays loaded until you close PolyStrata. Three server options, all off by default and also keys in
 `strata-<model>.json`, give the VRAM back:
 
 | Option | Config key | What it does |
@@ -394,8 +485,10 @@ model files stay in the OS file cache, so loading again takes seconds while that
 **Lazy start.** `terminal/serve/server.py --engine strata --config strata-<model>.json --lazy` (or `"lazy_load": true`) starts the HTTP
 API without the engine or the vision encoder. The first generation request or `POST /load` loads them, including
 `before_load` and `min_free_vram_mib`. `POST /v1/load` and `/v1/unload` are JSON control aliases (they need the API key,
-`application/json` and no foreign browser Origin, and return **409** while a request is active or queued). `/api/health`
-aliases `/health`, and `/v1/status` exposes `loaded` and `auto_load`.
+`application/json` and no foreign browser Origin, and return **409** while a request is active or queued). With
+`switch_on_request`, `/v1/load` with another installed model's name switches to it (after the running requests, up to
+120 s, else 409), and `/v1/unload` with it answers `"not loaded"`. `/api/health` aliases `/health`, and `/v1/status`
+exposes `loaded` and `auto_load`.
 
 **Giving part of the VRAM back while it keeps serving** (opt-in, one NVIDIA GPU, [VRAM_ELASTIC.md](VRAM_ELASTIC.md)). With
 `"vram_elastic": true` (engine flag `--vram-elastic`) the expert cache is allocated in 512 MiB segments
@@ -407,7 +500,7 @@ split, the helper caches, `--peer-device` or the resident low-RAM mode.
 **Keep what the expert cache learned across restarts** (opt-in). `"expert_profile_save": "expert-profile-learned.bin"` saves
 the experts in VRAM, then the counted routing, then the shipped order, on a clean exit and every 10 minutes between
 requests (`"expert_profile_save_every": 5` for another interval, `0` for exit only). The next start begins from it when it
-is a profile of the same model. A relative path is in the Strata folder. The file is a fingerprint of what you used the model
+is a profile of the same model. A relative path is in the folder of the config (`terminal`). The file is a fingerprint of what you used the model
 for and stays on your PC. A profile learned from one kind of text speeds that kind up and can slow others, so keep one file
 per kind of work. Setup rewrites the config when run again, so add the key again then.
 
@@ -423,8 +516,7 @@ memory, the start looks normal, and only the speed collapses (see the history ta
 - Keep the cache on `auto`, or keep an explicit size and raise `--vram-reserve-mib`, which the engine deducts before it sizes
   the cache.
 - That figure is read before the verify windows are captured, so it moves down by tens of MiB per captured window or `--batch`
-  layout. Each request re-reads the free VRAM and prints `WARNING: only N MiB of VRAM free at the start of this request` below
-  1 GiB on Windows (512 MiB elsewhere), with the `--vram-reserve-mib` that would leave room. The fix is a larger
+  layout. Each request re-reads the free VRAM; from 0.1.63 the first request says `N MiB of the card's memory are free at the start of this request` only when the figure is below 1 GiB on Windows (512 MiB elsewhere) and either lower than the start-up line's or under 512 MiB, with the `--vram-reserve-mib` that would leave room (0.1.62 and before said `WARNING: only N MiB of VRAM free ...` at the first request of every start). The fix is a larger
   `--vram-reserve-mib`, a smaller `--max-context` or `--batch`, or the NVIDIA setting `CUDA - Sysmem Fallback Policy` set to
   `Prefer No Sysmem Fallback` for the engine's executable.
 - Performance Monitor's `GPU Process Memory` counters did not separate fast from slow runs because they count deliberately
@@ -454,7 +546,7 @@ The server listens on `http://127.0.0.1:8080` (`--port` in setup, or edit the ru
 | OpenAI Chat Completions (stream and non-stream, tools) | `POST /v1/chat/completions` |
 | Anthropic Messages (stream and non-stream, tools) | `POST /v1/messages` |
 | OpenAI Responses (stream and non-stream, tools; stateless, [below](#the-responses-api-and-codex-cli)) | `POST /v1/responses` |
-| Model list / health (every installed model with `switch_on_request`, [below](#using-it)) | `GET /v1/models`, `GET /models`, `GET /health` |
+| Model list and health (every installed model with `switch_on_request`, [below](#using-it)) | `GET /v1/models`, `GET /v1/models/{id}`, `GET /models`, `GET /health` |
 | Model properties | `GET /props` (also accepts `?model=<loaded-model-id>`) |
 | What the model is doing now | `GET /status`, `GET /slots` (busy or idle, with `n_prompt_tokens`; one entry per slot with `--batch`) |
 | Save or restore the conversation to a file | `POST /slots/0?action=save\|restore` ([session files](#session-files-disk)) |
@@ -474,11 +566,12 @@ print(r.choices[0].message.content)
 - **Prometheus.** With `Accept: text/plain` the metrics use vLLM's names (`vllm:num_requests_running`, `vllm:kv_cache_usage_perc`,
   token and request counters, `vllm:prefix_cache_queries_total` and `_hits_total`, `vllm:spec_decode_num_draft_tokens_total`
   and `_accepted_tokens_total`, and the time-to-first-token, inter-token and end-to-end histograms), so dashboards written
-  for vLLM read this server. Strata's own facts come under `strata:` and are named after their JSON key (for example
+  for vLLM read this server. PolyStrata's own facts come under `strata:` and are named after their JSON key (for example
   `strata:live_tok_s`, `strata:last_hit_rate`, `strata:gpu_util`, `strata:ram_used_bytes`). A value the server does not have
   has no sample. With an API key, the scraper sends it as a bearer token. Ready-made files are in `docs/monitoring/`:
   `prometheus.yml`, `servicemonitor.yaml` and `grafana-strata.json`.
-- **Metadata.** `/models` and `/v1/models` list only the loaded model, with its context limit and input modalities. `/props` exposes
+- **Metadata.** `/models` and `/v1/models` list only the loaded model, with its context limit and input modalities (with
+  `switch_on_request`, every installed model that can run, the loaded one first: [below](#connecting-apps)). `/props` exposes
   the chat template, context limit, configured generation defaults, model path and engine version. `n_predict: -1` means no
   fixed output cap. `/slots` uses llama.cpp's names (`n_ctx`, `n_prompt_tokens`). `total_slots` is the number of `--batch` slots
   (1 without). These endpoints require the API key when one is configured and never load, unload or restart models.
@@ -490,7 +583,7 @@ print(r.choices[0].message.content)
 ### Thinking levels: none, low, medium, high
 
 The model thinks before it answers (streamed as `reasoning_content`; Anthropic: `thinking` blocks). Choose how much per request
-in the chat page, in `chat.py` (`/think low`) or over the API:
+in `chat.py` (`/think low`) or over the API:
 
 | API | How |
 | --- | --- |
@@ -500,22 +593,27 @@ in the chat page, in `chat.py` (`/think low`) or over the API:
 Without a setting the model uses its own default, **high**. `none` answers at once. The levels are instructions the model was
 trained with, not a hard token limit.
 
+<a id="config-keys"></a>
+
 ### Config keys (`strata-<model>.json`, outside `"args"`)
 
 All are optional. Setup rewrites the config when run again and keeps keys it does not manage. The About tab's Model settings
-card edits some of them (the sampling defaults, `reasoning_budget_tokens`, `fit_max_tokens`, `anthropic_thinking`,
-`effort_position`, `aliases`, `idle_unload_s`, `lazy_load`, `engine_silence_s`, `api_monitor`, `open_browser` and
-`--vram-reserve-mib`). An empty field removes the key, the earlier file is kept as `strata-<model>.json.bak`, and the change
-applies at the next start. Network, key, MCP and program keys are not editable there.
+card edits some of them (the sampling defaults, `reasoning_budget_tokens`, `fit_max_tokens`, `drop_oldest`,
+`truncate_middle`, `preserve_thinking`, `anthropic_thinking`, `effort_position`, `aliases`, `idle_unload_s`, `mtp`,
+`lazy_load`, `engine_silence_s`, `api_monitor`, `switch_on_request`, `open_browser` and `--vram-reserve-mib`). An empty
+field removes the key, the earlier file is kept as `strata-<model>.json.bak`, and the change applies at the next start, or
+at the next switch to that model. Only PolyStrata's own page can save (JSON, with the API key when one is set). Network,
+key, MCP and program keys are not editable there.
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `reasoning_effort` | model default (high) | Level for requests that name none. The engine has no such option; `--reasoning-effort` in `"args"` is moved here with a note. A request's level and the web page's shared Chat settings win. |
-| `reasoning_budget_tokens` | `0` (no budget) | Caps the thinking at N tokens: the server ends it with a short wrap-up line and `</think>` and the model answers from there. The wrap-up counts as output tokens. A request's own `reasoning_budget_tokens` (or llama.cpp's `thinking_budget_tokens`) wins. |
+| `reasoning_effort` | model default (high) | Level for requests that name none. The engine has no such option; `--reasoning-effort` in `"args"` is moved here with a note. A request's level and the shared settings (`POST /settings`) win. |
+| `reasoning_budget_tokens` | `0` (no budget) | Caps the thinking at N tokens: the server ends it with a short wrap-up line and `</think>` and the model answers from there. The wrap-up counts as output tokens. A request may send the budget as `reasoning_budget_tokens`, or under the name another provider uses: `thinking_token_budget` (vLLM), `thinking_budget` (Qwen) or `thinking_budget_tokens` (llama.cpp), which is what pi's `thinkingTokenBudgetField` sends. `reasoning_budget_tokens` wins over them, and of the others the first in that order does; a request's own value wins over the config's. |
 | `answer_room` | on | A request with thinking on, no budget and `max_tokens` of 1,024 or more gets one: thinking is wrapped up when a quarter of the cap (at least 512 tokens) is left. Requests without `max_tokens` get three quarters of the context. `false` turns it off. Clients should not cap the reply far below what the context allows. |
 | `reasoning_close_retry` | off | Closes the thinking once and continues when a reply ended inside its thinking with no answer and no tool call (#1053). |
-| `reasoning_loop_recovery` | off | `"stop"` ends, `"recover"` (or `true`) restarts once, a reply whose reasoning repeats whole passages. Checked every 512 output tokens. It can mistake repeated useful code for a loop, so keep the answer quality alongside the completion rate when testing it (#728). |
+| `reasoning_loop_recovery` | `false` (off) | `"stop"` ends a reply that repeats whole passages. `"recover"` (or `true`) retries once with a lower thinking level. Both check every 512 output tokens. `"wrap"` also looks for repeated short lines like “Wait.” every 128 output tokens. It closes thinking once and lets the same request answer or call a tool without changing sampling (#728). |
 | `repeat_stop_tokens` | `256` | A reply that repeats one token this many times in a row ends as `"length"`. `0` turns it off. |
+| `degenerate_loop_guard` | on | Ends a reply as `"length"` when, while it answers or writes a tool call (never while it thinks), the model repeats broken tool-call or structural tags in a loop: 8 or more such tags in a row, an exact repeating run of tokens that carries such tags or follows broken `<tool_call>` markup, or 4 or more closing thinking tags and nested `<tool_call>` tags inside one unclosed call. The log says `degenerate loop guard`. `false`, or `STRATA_DEGENERATE_LOOP_GUARD=0`, turns it off. |
 | `effort_position` | `"start"` | `"end"` puts a `low` or `medium` effort in a short system turn right before the answer, so a request that only changes the effort reuses the conversation cache. How well the model follows a level in that place is not measured. |
 | `anthropic_thinking` | as the template | `"on_request"` renders a `/v1/messages` request that asks for no thinking without thinking, as Anthropic does. Claude Code's short helper calls need it. |
 | `tool_call_recovery` | on (since 0.2.8; off in 0.2.7 and before) | Also reads a declared tool's call written as `<parameter=NAME>`, as JSON inside `<tool_call>`, as a `<function=NAME>` block without `<tool_call>`, or as a second call inside one `<tool_call>`. On 1,462 agent turns 98.3% read as intended with it and 92.9% without; the 49 specimens of the test corpus read the same with it on or off. Only a declared tool's call is ever recovered; anything else stays text. `"tool_call_recovery": false` turns it off. |
@@ -526,7 +624,7 @@ applies at the next start. Network, key, MCP and program keys are not editable t
 | `prevent_sleep` | off | Windows only: keeps the PC awake while a request runs or waits (`SetThreadExecutionState`). On Linux and macOS one startup line says it does nothing. |
 | `sampling` | the model card | Defaults for requests that leave sampling fields out, for example `{"temperature": 1.0, "top_p": 0.95, "top_k": 20}`. |
 | `aliases` | none | Extra model names listed in `/v1/models`, like llama-server's `--alias`. Any other name is still served. |
-| `fit_max_tokens` | `true` | A request whose `max_tokens` runs past the context gets it shortened to the room left. `false` (or `--no-fit-max-tokens`) returns 400 instead. A prompt that leaves no room is always refused. |
+| `fit_max_tokens` | `true` | A request whose `max_tokens` runs past the context gets it shortened to the room left. `false` (or `--no-fit-max-tokens`) returns 400 instead, as 0.1.45-poly.10 and earlier did by default. A prompt that leaves less than 1,024 tokens (a quarter of a context under about 4K) is always refused. |
 | `engine_silence_s` | `300` | Ends the engine after this many seconds without a line during a request (`0` = wait forever). While a prompt is read, each chunk may take three times the previous one's time. |
 | `parallel` | `1` | Up to N requests decoded together in batch slots ([BATCHING.md](BATCHING.md)). |
 | `api_monitor` | off | Records requests for `/api-monitor`. |
@@ -535,6 +633,11 @@ applies at the next start. Network, key, MCP and program keys are not editable t
 | `host`, `api_key`, `cors_origins`, `trusted_origins`, `allowed_hosts` | local only | See [Network access](#network-access). |
 | `codex_thread_titles`, `codex_compaction_cache` | off | See [Codex CLI](#the-responses-api-and-codex-cli). |
 | `mcp_servers`, `mcp` | none | See [Tools from MCP servers](#tools-from-mcp-servers). |
+
+To try loop wrap-up, set `"reasoning_loop_recovery": "wrap"` outside `"args"` in the model's config. The short-line check
+skips fenced and indented code, JSON, and list lines. The passage check can still mistake useful repetition for a loop.
+Wrap-up needs room for the closing text and an answer within the request's output cap. After a wrap, `/status` and the
+API request monitor (when enabled) show the recovery count and both scores for that request.
 
 ### Streaming and tool calls
 
@@ -563,7 +666,7 @@ applies at the next start. Network, key, MCP and program keys are not editable t
   `finish_reason` stays `stop` (or `end_turn` on `/v1/messages`). Next to it the reply carries a list, only when there is something in it:
   `"strata_rejected_tool_calls": [{"name": "bash", "reason": "undeclared"}]` (at the top level of a Chat Completions reply, in
   its last streamed chunk, and in the `message_delta` event and the message of `/v1/messages`; up to five names). A client that
-  wants to recover can answer the model with the tool names it does have and ask again; Strata never runs or forwards a call for a
+  wants to recover can answer the model with the tool names it does have and ask again; PolyStrata never runs or forwards a call for a
   tool the request did not declare. The server window prints the same names (`N <tool_call> block(s) ... went back as text`), and
   `/metrics/prometheus` counts the blocks in `strata:tool_calls_unread_total`. A block that is malformed (not an undeclared name) is counted
   there and in the window, but has no name to list.
@@ -573,6 +676,18 @@ applies at the next start. Network, key, MCP and program keys are not editable t
   reference is left out, as before (a tool whose MCP server is gone must not fail the session). A request with a deferred tool holds back more tools than
   it declares (Claude Code declares ToolSearch and a `DeferredToolPlaceholder` and names its MCP tools in the conversation), so
   there a call for an undeclared name is returned as a `tool_use`: Claude Code runs it, where text ended the turn.
+- With `strata-poly --tokens`, use `--json-object` to generate a JSON object or `--json-schema @schema.json`
+  to constrain each token to a schema. You can also pass the schema as a string. For a model that starts in
+  thinking mode, `--grammar-trigger ID` starts the constraint after the end-of-thinking token. A token limit
+  can still cut the JSON short. The engine needs a GGUF vocabulary and a valid stop token.
+  Use `--no-grammar` or `STRATA_POLY_GRAMMAR=0` to disable XGrammar.
+- In the `strata-poly --serve` line protocol, `grammar=1` means the engine accepts `GCOMP`. Send
+  `GCOMP <id> <json_object|json_schema> <0|1> <byte_len>` followed by a newline and exactly that many payload
+  bytes (up to 512 KiB). Use length zero for `json_object`. The flag selects strict schema handling.
+  After `GCOMP_OK`, pass `grammar=<id>` to `GEN` or `BGEN`. Each request gets its own state.
+  In the Python server, `STRATA_CONSTRAINED_DECODING` (default `1`) enables engine-side XGrammar decoding when the
+  engine advertises `grammar=1` (`=0` falls back to prompt-and-validate), and `STRATA_TOOL_CALL_GRAMMAR` (default `1`)
+  enables token-triggered structural-tag grammar for Qwen XML tool calls when `grammar_tool=1` (`=0` disables it).
 - JSON output: `response_format: {"type":"json_object"}` or `{"type":"json_schema", ...}` on `/v1/chat/completions`. The schema
   must accept only JSON objects at its root (`"type":"object"`, or `anyOf`/`oneOf` of object schemas). Local `#` references
   work and remote ones are refused. This is schema prompting followed by server validation, not grammar-constrained
@@ -593,7 +708,7 @@ applies at the next start. Network, key, MCP and program keys are not editable t
   prompt, including earlier assistant turns in it, is not counted, so the numbers or a quoted earlier answer in a new task are not
   penalised. `STRATA_PENALTY_PROMPT=1` counts the last `penalty_last_n` tokens of prompt and answer together, the old window.
   This holds for the Qwen3.8 and Qwen3.6-35B-A3B engines on CUDA, HIP, Metal and SYCL.
-- Sampling defaults, in order of precedence: the request, the web page's shared Chat settings, the config's `sampling` block,
+- Sampling defaults, in order of precedence: the request, the shared settings (`POST /settings`), the config's `sampling` block,
   then the model card. Without a block, thinking requests get temperature 1.0, top_p 0.95, top_k 20, and non-thinking
   requests get 0.7, 0.8, 20 with presence_penalty 1.5 (Qwen3.6-35B-A3B uses presence_penalty 1.5 in both). Greedy is only for
   whoever asks: `temperature: 0` in the request or `"sampling": {"temperature": 0}` in the config. A greedy request is sent
@@ -692,7 +807,7 @@ tables per token). The scaling is fixed for the whole run, because the KV cache 
   For IPv6 use `--host ::` (or `"host": "::"`, all IPv6 interfaces) and put the address in brackets in URLs, for example
   `http://[2001:db8::7]:8080/v1`.
   On Windows allow the port in the firewall for private networks:
-  `New-NetFirewallRule -DisplayName "Strata 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private`
+  `New-NetFirewallRule -DisplayName "PolyStrata 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private`
   (admin PowerShell).
 - **From the internet:** put a tunnel in front, for example `cloudflared tunnel --url http://127.0.0.1:8080`. Set a key first.
   Several keys (one per client, so one can be withdrawn): `--api-key key1,key2`, `"api_key": "key1,key2"` or
@@ -700,8 +815,8 @@ tables per token). The scaling is fixed for the whole run, because the KV cache 
   open the web page through a proxy or tunnel whose address differs, add it: `"trusted_origins": ["https://strata.example.com"]`.
 - **Browser pages (CORS):** off by default. `"cors_origins": ["https://chat.example.com"]` lets those origins call `/v1/*`;
   `["*"]` lets any page and is only sensible with an API key. It never opens `/settings`, `/unload` or the MCP tools. It
-  belongs to the engine's own server; the desktop app answers browser pages on its own API address and already allows
-  pages of any site there. When you share with other devices or run a tunnel, the shared address answers them too, with an
+  belongs to the engine's own server (the Strata project's desktop app, which this repository does not publish, answers
+  browser pages on its own API address and already allows pages of any site there). When you share with other devices or run a tunnel, the shared address answers them too, with an
   API key: the key decides, not the site. The browser's preflight (`OPTIONS`) is answered without a key, since a browser never
   sends one with it; the request that follows still needs the key. Without an API key the shared address sends no CORS
   headers, so a page of another site cannot read your model through it - only devices on your network can.
@@ -710,11 +825,11 @@ tables per token). The scaling is fixed for the whole run, because the KV cache 
   get **403** naming the setting. Add a name with `"allowed_hosts": ["strata.example.com"]` or
   `STRATA_ALLOWED_HOSTS=strata.example.com` (comma-separated). `".example.com"` allows every name below it and `["*"]`
   turns the check off, as does setting `api_key`.
-- **Web pages without a key:** a `POST` to `/v1/*` carrying an `Origin` header is answered only for Strata's own page, pages on
+- **Web pages without a key:** a `POST` to `/v1/*` carrying an `Origin` header is answered only for PolyStrata's own page, pages on
   `localhost` or an allowed host, origins in `trusted_origins` or `cors_origins`, and browser extensions and desktop apps, and only with
   a JSON body. Other pages and `Origin: null` get **403**. Clients without an `Origin` (curl, the SDKs) are not affected. With
   an API key, the key decides. `POST /unload`, `/load` and `/slots/0?action=...` also take only JSON from no `Origin`,
-  Strata's own page or a trusted origin.
+  PolyStrata's own page or a trusted origin.
 
 ### Connecting apps
 
@@ -722,9 +837,9 @@ tables per token). The scaling is fixed for the whole run, because the KV cache 
   and offers tools from `chat_template_caps`. Zed's generic OpenAI-compatible provider does not; add
   `"capabilities": {"tools": true, "chat_completions": true}` on that model in Zed's settings.
 - **Claude Code:** set `ANTHROPIC_BASE_URL=http://127.0.0.1:8080` and `ANTHROPIC_MODEL` to a Claude model name it knows
-  (Strata ignores the name), plus any `ANTHROPIC_AUTH_TOKEN` (or your `api_key`).
-- **OpenCode:** a starting point for `opencode.jsonc`. The field names are OpenCode's, so check its config docs if your version
-  differs.
+  (PolyStrata ignores the name), plus any `ANTHROPIC_AUTH_TOKEN` (or your `api_key`).
+- **Anthropic requests that don't ask for thinking (opt-in, #278).** By default a `/v1/messages` request with no
+  `"thinking"`, effort or budget thinks as the model's template does. `"anthropic_thinking": "on_request"` in
   `strata-<model>.json` renders a request with no `"thinking"` or budget without thinking, also when it gives an
   effort. That is Anthropic's own rule, and what Claude Code's short helper calls need; its real turns ask for
   thinking when it is on there. Claude Code asks for a session title with effort `high`, no `"thinking"` and 512
@@ -779,37 +894,99 @@ tables per token). The scaling is fixed for the whole run, because the KV cache 
   with the real one 8 of 12. The engine gives the same tokens
   for the same reads (two such servers agreed in 12 of 12), but where a read starts changes its numbers slightly,
   and that already happens today whenever a request goes on from a checkpoint.
+- **OpenCode:** a starting point for `opencode.json`. The field names are OpenCode's, so check its config docs if your version
+  differs.
 
-  ```jsonc
+  ```json
   {
     "$schema": "https://opencode.ai/config.json",
-    "provider": {
+    "providers": {
       "strata": {
-        "npm": "@ai-sdk/openai-compatible",
         "name": "PolyStrata (local)",
-        "options": { "baseURL": "http://127.0.0.1:8080/v1", "apiKey": "none" },  // or your api_key
+        "package": "@opencode/ai/providers/openai-compatible",
+        "settings": {
+          "baseURL": "http://127.0.0.1:8080/v1",
+          "apiKey": "strata-local"
+        },
         "models": {
-          "strata": {
-            "name": "Qwen3.8-Flash-Next (PolyStrata)",
-            // context: what you chose in setup; output: what one reply may use (prompt + output must fit)
-            "limit": { "context": 262144, "output": 32768 },
-            "options": { "reasoningEffort": "high" },
-            "variants": {
-              "low": { "reasoningEffort": "low" },
-              "medium": { "reasoningEffort": "medium" },
-              "none": { "reasoningEffort": "none" }
-            }
+          "qwen3.8-flash-next-coder-iq1_m": {
+            "name": "Qwen3.8-Flash-Next Coder (local)",
+            "type": "chat",
+            "limit": {
+              "context": 262144,
+              "input": 258048,
+              "output": 32768
+            },
+            "capabilities": {
+              "tools": true,
+              "input": [
+                "text"
+              ],
+              "output": [
+                "text"
+              ],
+              "reasoning": {
+                "supported": true,
+                "effort": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "toggle": true
+              }
+            },
+            "compatibility": {
+              "reasoningField": "reasoning_content"
+            },
+            "variants": [
+              {
+                "id": "low",
+                "settings": {
+                  "reasoningEffort": "low"
+                },
+                "body": {
+                  "reasoning_budget_tokens": 2048
+                }
+              },
+              {
+                "id": "none",
+                "body": {
+                  "reasoning_effort": "none"
+                }
+              },
+              {
+                "id": "budget",
+                "body": {
+                  "reasoning_budget_tokens": 4096
+                }
+              }
+            ]
           }
         }
       }
-    },
-    "model": "strata/strata"
+    }
   }
   ```
 
-  Set `limit.context` to the context you chose in setup and keep `limit.output` well under it. `strata connect` writes
-  configurations for these apps for you.
+  Set `limit.context` to the context you chose in setup and keep `limit.output` well under it.
 - **Codex CLI:** [below](#the-responses-api-and-codex-cli).
+- **Switching models on request (#38, opt-in).** `"switch_on_request": true` in the `strata-<model>.json` the server
+  starts with (or `--switch-on-request`) makes the API work like llama-server's router: `/v1/models` lists every
+  installed model that can run (each `strata-<model>.json` beside that config, with its aliases; status `loaded`,
+  `unloaded` or `loading`), and a request that names another one loads it: the loaded model is stopped first (one
+  model is in memory at a time), then the named one starts with its own settings (Switching models in the web page,
+  below). The name must be a model's name, one of its aliases or its config file's name, whole
+  (`tiel-coder-35b-a3b-ud-q4_k_xl` or `strata-tiel-ud-q4_k_xl`, not `tiel`), so a client never starts a switch by
+  accident; any other name, or none, is answered by the loaded model, as without the key. Requests already running
+  finish first; requests are served in the order they came, and when a switch is done every request waiting for that
+  model goes together.
+  `/v1/messages/count_tokens` counts with the named model's tokenizer and template without loading it.
+  `POST /v1/load {"model": "<name>"}` switches the same way. A model that cannot run answers 400 with the reason,
+  one that does not start 503 (the earlier one is loaded again). Measured on an RTX 4060 Laptop (8 GB, Linux, 46 GB
+  RAM) with five installed models (Gemma 4 26B-A4B in two quantizations, Tiel Coder 35B-A3B, LFM2.5-24B-A2B,
+  MiniCPM-V 4.7), driven with the OpenAI Python SDK: over two runs a switch took 32-86 s from the request to its
+  short answer (the earlier model stopped, the named one loaded, the reply written), and one engine ran at a time
+  throughout.
 
 ### Conversation cache
 
@@ -827,10 +1004,12 @@ system prompt with a billing header that changes on every request; the server pi
 | `--prompt-cache-spread` (opt-in) | The checkpoint that leaves is the one whose removal leaves the smallest gap, so the kept points thin out geometrically back from the end. An agent that rewrites its history a few thousand tokens back then resumes near the edit instead of at the system prompt. Same RAM. |
 | `"strata_checkpoint": false` (per request) | A one-shot request that no later request continues saves no checkpoints and keeps no session. |
 | `"strata_prefix": {"messages": 1}` (per request, opt-in) | One long document, many questions. Marks where the document ends: `{"messages": 1}`, `{"message": 0, "chars": 210000}` or `{"tokens": 12345}`. The checkpoint at the boundary is pinned, so 20 questions cost one read of the document. One pinned prefix at a time per engine; needs `--prompt-cache 3` or more; a malformed field is a 400. See [RESEARCH_RUNS.md](RESEARCH_RUNS.md). |
-| `--conversation-cache-mib N`, `--conversation-cache-slots N` | Park conversations in a bounded host-RAM cache so alternating requests (controller and worker histories, sub-agents) reuse their prompts. Without `--conversation-cache-mib` the budget is 40% of the RAM left above `--conversation-cache-min-free-mib` once the model is loaded, at most 8192 MiB in steps of 256, off when under 1024; the engine log says which. `0` turns it off. It preserves histories; it does not run requests at once. |
+| `--conversation-cache-mib N`, `--conversation-cache-slots N` | Park conversations in a bounded host-RAM cache so alternating requests (controller and worker histories, sub-agents) reuse their prompts. Without `--conversation-cache-mib` the budget is 40% of the RAM left above `--conversation-cache-min-free-mib` once the model is loaded, at most 8192 MiB in steps of 256, off when under 1024; the engine log says which. `0` turns it off. It preserves histories; it does not run requests at once. With more clients taking turns than slots, the oldest parked conversation leaves and that client reads its whole prompt again when it returns ([measured with eight agents](#history--older-measurements)). |
 | `--conversation-cache-min-tokens N` | Park only conversations of at least N tokens, so short side requests do not evict a long conversation. Default `0` (park all). |
+| `--conversation-cache-swap-block-mib N` (opt-in) | Exchange compatible host K/V in blocks when switching between parked conversations, reusing the incoming buffers for the outgoing conversation. Set `N` to any whole number from 1 to 256 MiB (for example `17`); default `0` disables it and keeps the original switch and K/V retention. An existing retained K/V prefix that matches the current conversation uses the ordinary park and restore path instead of exchange. |
 | `--conversation-cache-park-gain N` (opt-in) | Park a conversation again only after it advanced N tokens past the copy it would replace. |
 | `--conversation-cache-rewind-keep N` (opt-in) | When a request continues this conversation and at most N of the engine's newest tokens lie past the point where it resumes (for example, the reasoning that a client strips and does not send back), the conversation is not parked. The follow-up then reads only its new tokens instead of first copying the conversation's whole K/V cache. Those N tokens are read again only if that earlier branch is used again. A request that shares only a small part of the conversation (for example only the system prompt) is parked as before. Default `0` parks as before. |
+| `--conversation-spill-persist` (opt-in) | Keep the SSD tier of the conversation cache across engine restarts and reboots. The tier then lives in `<data>/conversation-spill/fp-<model fingerprint>/`; at start the entries written by the same model and settings are adopted and found by token prefix like spills of the current run (a resumed session reads its tokens back from the SSD instead of prefilling them), and the folders of other models are removed. A second engine of the same model uses its own per-process folder. Entries have no time limit: one goes only when the size cap needs room (least recently used, read or written, first) or when a longer spill of the same conversation replaces it. Reading an entry leaves it on disk. Default off: a per-process folder removed when the engine ends. |
 | `--conversation-cache-min-free-mib N` | RAM floor, default 2560. Parking and session files are skipped when less than the snapshot plus the floor is available. |
 | `--memory-limit-mib N` (or `STRATA_MEMORY_LIMIT_MIB`) | Total RAM this engine's container may use, for when a container cannot see its own limit. Config `args`: `"--memory-limit-mib", "102400"`. `0` = none. |
 
@@ -862,7 +1041,8 @@ in a RAM copy, as much as the RAM available at the start allows after a headroom
   fell to 0.9 GiB during the copy. `STRATA_RESIDENT_HEADROOM_GIB`, when set, decides the headroom instead of both (testers).
 - With W = 0 nothing about the fallback changes: the full system is used, the arena whenever it fits, with no margin, and the copy leaves
   the safety headroom. The explicit modes (`--resident-budget-gib N`, `--resident-experts`) leave `max(W, their own 4 GiB)`.
-- The app's "Leave 20% for my work" passes W = clamp(ceil(0.2 x RAM in GB), 5, 8) as `STRATA_RAM_KEEP_GIB` in the run config's env (not as the flag, so an older engine chosen in the Engine tab, which ignores an env variable, still starts); `strata serve` and full performance pass nothing.
+- In a PolyStrata install, add `"--ram-keep-gib", "W"` to the run config's `"args"`, or `STRATA_RAM_KEEP_GIB` to its `"env"`.
+  The Strata project's app does it for you: its "Leave 20% for my work" passes W = clamp(ceil(0.2 x RAM in GB), 5, 8) as `STRATA_RAM_KEEP_GIB` in the run config's env (not as the flag, so an older engine chosen in the Engine tab, which ignores an env variable, still starts); `strata serve` and full performance pass nothing. A setup-written `--resident-budget-gib` in the run config is a RAM mode of its own: with it the app adds no `STRATA_RAM_KEEP_GIB`, and for UD-Q4_K_XL and UD-IQ4_XS "Leave 20% for my work" starts the engine with the earlier rule's number, on the started copy only and never saved (`"ui_budget_work_gib"`, the RAM less 24 GB; its Terminal and full performance keep the RAM less 17 GB).
 - `STRATA_ARENA_FALLBACK_RESIDENT=0` keeps the plain file source for the fallback (testers).
 - The RAM copy is page-locked. `STRATA_RESIDENT_PIN=0` keeps it in ordinary pageable memory, as with `--resident-budget-gib`. Under a
   tight memory limit the system can then swap part of it out: with a 51.75 GiB limit on an R9700 PC (explicit 45.24 GiB budget, one run)
@@ -876,28 +1056,22 @@ stage. Parked snapshots are not kept across restarts; session files are. `STRATA
 retention for diagnostics. The Monitor tab's **Conversation cache** card shows parked, restored and evicted counts and the
 prompt tokens the cache gave back; `/metrics` has the same under `"conversation_cache"`.
 
+strata-poly writes each parked conversation to a temporary file between requests and frees its RAM; a later restore maps
+that file instead of reading from RAM. `STRATA_NO_SPILL` set to a nonzero value (in the config's `"env"`) keeps every
+parked conversation in RAM instead: parking still works, and RAM use grows accordingly.
+
+The opt-in block exchange is for the Qwen3.8-Flash-Next CUDA engine: a single, non-batched session with host-backed
+streaming K/V and a whole conversation returned from the RAM cache. A draft layer, if used, also needs a verified
+host-backed K/V pool. Borrowed prefixes, session file restores, SSD returns, layer splits, elastic or device-only K/V,
+unverified mappings, asynchronous snapshots and diagnostic captures use the original path. The exchange also falls back
+if the image and working block cannot fit without an eviction. The block is temporary; it is not a limit on the engine's
+total host RAM.
+
 ### Session files (disk)
 
 The conversation the engine holds can be saved to a file and restored later, also after a restart of the same engine version,
 so a long prompt is not read again. Start the server with `--slot-save-path DIR` (or `"slot_save_path"` in the config). The
-file format is Strata's own, not llama.cpp's, and there is no erase action.
-- **Switching models on request (#38, opt-in).** `"switch_on_request": true` in the `strata-<model>.json` the server
-  starts with (or `--switch-on-request`) makes the API work like llama-server's router: `/v1/models` lists every
-  installed model that can run (each `strata-<model>.json` beside that config, with its aliases; status `loaded`,
-  `unloaded` or `loading`), and a request that names another one loads it: the loaded model is stopped first (one
-  model is in memory at a time), then the named one starts with its own settings (Switching models in the web page,
-  below). The name must be a model's name, one of its aliases or its config file's name, whole
-  (`tiel-coder-35b-a3b-ud-q4_k_xl` or `strata-tiel-ud-q4_k_xl`, not `tiel`), so a client never starts a switch by
-  accident; any other name, or none, is answered by the loaded model, as without the key. Requests already running
-  finish first; requests are served in the order they came, and when a switch is done every request waiting for that
-  model goes together.
-  `/v1/messages/count_tokens` counts with the named model's tokenizer and template without loading it.
-  `POST /v1/load {"model": "<name>"}` switches the same way. A model that cannot run answers 400 with the reason,
-  one that does not start 503 (the earlier one is loaded again). Measured on an RTX 4060 Laptop (8 GB, Linux, 46 GB
-  RAM) with five installed models (Gemma 4 26B-A4B in two quantizations, Tiel Coder 35B-A3B, LFM2.5-24B-A2B,
-  MiniCPM-V 4.7), driven with the OpenAI Python SDK: over two runs a switch took 32-86 s from the request to its
-  short answer (the earlier model stopped, the named one loaded, the reply written), and one engine ran at a time
-  throughout.
+file format is PolyStrata's own, not llama.cpp's, and there is no erase action.
 
 ```bash
 curl -X POST "http://127.0.0.1:8080/slots/0?action=save"    -H "Content-Type: application/json" -d '{"filename": "chat1.bin"}'
@@ -906,7 +1080,7 @@ curl -X POST "http://127.0.0.1:8080/slots/0?action=restore" -H "Content-Type: ap
 
 - `DIR` becomes an absolute path at start and is created with mode 0700. Files are created with mode 0600 on Linux (on Windows
   they inherit the folder's permissions), nothing deletes them, and they are large (about 1.2 GB per 63K-token conversation).
-  Keep `DIR` private to the user that runs Strata.
+  Keep `DIR` private to the user that runs PolyStrata.
 - `NAME` must be a plain file name inside `DIR`: no path, drive, stream (`:`), Windows device name, control character, leading
   dot or trailing dot or space. A save checks that the disk has room for the whole file plus `--session-min-free-mib` (engine
   argument, default 4096, `0` = no check).
@@ -923,70 +1097,12 @@ curl -X POST "http://127.0.0.1:8080/slots/0?action=restore" -H "Content-Type: ap
 - Errors: `501` without `--slot-save-path` or with parallel requests; `400` for a slot other than 0, an unknown action, a refused
   file name or an invalid file; `404` for a missing file; `503` when the model is not loaded or RAM is short; `507` when the disk has
   no room; `500` for other I/O failures or an engine that ended. `error.published: true` means a save failed after its new
-  file had replaced the old one. Requests must be `application/json` (else `415`) and come from no browser page, Strata's own
+  file had replaced the old one. Requests must be `application/json` (else `415`) and come from no browser page, PolyStrata's own
   page or a trusted origin.
 - Not supported with `--layer-split`, `--peer-device`, `--batch` or `--prompt-cache 0`. The engine has been run on Linux and CUDA
   only for this feature. Exact token replay across restarts is not guaranteed: expert residency and CPU/GPU rounding can
   change later output.
 
-### The web page (Chat, Images, Monitor, About)
-
-Open the server's address in a browser. Everything in it runs from the server's own files: no CDN, no outside address. Chats,
-settings and the API key stay in the browser.
-
-**Chat settings** (the button next to the message box) holds the sampling and thinking settings and the switches below. Every
-switch below is **off by default**; with all of them off the page behaves as it did before.
-
-- **Render math.** Equations written as `\( ... \)`, `\[ ... \]`, `$x$` or `$$ ... $$` are drawn as formulas by KaTeX 0.19.0, which
-  ships in `terminal/serve/web/vendor/katex` (MIT; `PROVENANCE.json` there lists the package and a hash of every file). The text of a
-  message is never changed: copying, the Markdown export and the next request all carry what the model wrote. Code, prices
-  (`$5 and $10`) and a formula still being written stay text. A formula KaTeX cannot read stays as its source. A formula can only
-  draw: it cannot make a link, load a picture or run anything (`\href`, `\url`, `\includegraphics` and `\htmlClass` are shown as
-  their own names).
-- **Saved chats list.** Keeps every chat in a list on the left, with search over titles and text, rename, delete (with Undo) and
-  days as headings. The chats live in this browser's IndexedDB; a picture or file is kept by name only. Nothing goes to the server.
-  In a private window, or when the browser's storage is full, the list stays in memory and the page says so once. Turning it on
-  keeps the chat on the screen as the first one in the list; turning it off keeps that chat as the single chat.
-- **Edit and rewind messages.** Under each message: **Regenerate** (a new answer to the same question), **Edit answer** (correct its
-  text; the old thinking and tool calls go and no request is sent) and **Rewind to here**. Rewind asks what you want. On your
-  message, **Edit and send again here** hides it and the messages after it and puts it in the box; on an answer, **Continue from
-  here** hides the messages after it. **Branch from here** (needs the saved chats list) starts a new chat from the messages up to
-  that point and leaves this chat as it is; the branch keeps a name such as "Branch of ..." and links back to the original. An
-  **Undo** bar above the box brings back what was hidden, until your next question, another chat or a reload. A picture or file
-  that was only kept by name is not sent again: the page asks you to attach it again.
-- **When you send while it is answering.** *Wait* (the default): Send is off until the answer is done. *Send after*: your message
-  waits and goes when the answer is done. *Interrupt*: the answer stops where it is, what was written stays and is marked
-  interrupted, and your message goes at once; a tool that is running finishes first. Only one message waits, and **Take back**
-  returns it to the box. Stop keeps a waiting message for you to send yourself.
-
-An answer's ` ```svg ` or ` ```html ` block gets a **Preview** button. The code is drawn in a frame that is cut off from the page:
-an empty sandbox (no scripts, forms, popups or downloads, and no access to the page, its storage or the server), a policy inside
-the frame that allows no address at all, and a page header (`Content-Security-Policy: frame-src 'none'`) that keeps a link or a
-redirect in the model's HTML from loading a web page into it. An svg is shown as a picture. For an HTML page there is also a
-warning button, **Run scripts**: after you confirm, that one block runs with scripts, still with no way to the page and no network,
-until you close the preview. It can still use your CPU, and it is code the model wrote.
-
-**Load / Unload** in the header loads the model or frees the GPU (`POST /load`, `POST /unload`). It asks before unloading and is off
-while an answer is being written or an image is made.
-
-**Language.** About > Settings lists the page's languages: English (the default), German, Spanish, Japanese, Korean, Portuguese,
-Russian and Chinese. The Chat view, its settings and the header are translated; Monitor, Images and About are still English. A
-language is a file `serve/web/locales/<lang>.json`; the English text lives in the code next to its key, and
-`python terminal/tools/web_i18n.py` checks every file for the same keys and placeholders (`--write` rewrites `en.json`). `/?lang=de` shows a
-language for one visit.
-
-Tests: `serve/test_web_*.py` and `serve/test_web_*.js` (Node), and a browser run against a stand-in server with no model:
-`WEBTEST_MODULES=<folder with puppeteer-core> node terminal/tools/webtest/browser_test.mjs`. `terminal/tools/webtest/shots.mjs` takes the page's
-screenshots.
-
-### API request monitor
-
-Off by default, because it keeps prompts and answers in memory. Turn it on with `"api_monitor": true` or
-`terminal/serve/server.py --api-monitor`; otherwise the two endpoints answer 404. `/api-monitor` shows the model state, load and unload
-controls, active and queued requests, request bodies, output, separate reasoning and response bodies, with load, queue,
-first-token and decode timings. `GET /api/requests` returns summaries and `GET /api/requests?id=<id>` one request. The
-monitor keeps the newest 100 requests in memory until restart, 262,144 characters per field, with visible truncation flags.
-Headers are not recorded. Treat the history as sensitive when Strata is reachable from a network, and set an API key.
 **strata-poly's session files.** strata-poly takes the same two requests and answers them in the same lines, with a
 file format of its own (the two engines do not read each other's files). A file holds the conversation in the engine
 as it stands: its tokens, its last two checkpoints (where its last turn began and the end of its prompt) with the
@@ -1033,6 +1149,61 @@ and in 0.32 s with the file in it, where reading the prompt from its start took 
 last token and wrote the 64 tokens the first engine wrote without a restore. After a file with one bit changed was
 refused, the engine wrote what a new engine writes for the same prompt.
 
+### The web page (Monitor, Requests, Images, Experts, About)
+
+Open the server's address in a browser to watch the model. Everything in it runs from the server's own files: no CDN, no
+outside address. It has no chat: chat with the model in an app ([Linger](https://github.com/simplexai-labs/linger) or any
+app from [Connecting apps](#connecting-apps)) or in the terminal (`python polystrata.py --model <name>`). Its tabs:
+
+- **Monitor:** what the model is doing (reading the prompt, with progress, or writing, at how many tokens/s); GPU load,
+  VRAM, temperature, power and PCIe traffic; CPU and disk; the conversation cache and the MCP servers.
+- **Requests:** always there. With the [API request monitor](#api-request-monitor) on, it has a button that opens
+  `/api-monitor` in a browser tab of its own (the page's security policy allows no frames); with the monitor off, it says
+  how to turn it on.
+- **Images:** only when image generation is set up ([IMAGES.md](IMAGES.md)).
+- **Experts:** only when the model saves its learned expert profile (`"expert_profile_save"`), a grid of the experts'
+  ranks.
+- **About:** the model and engine settings, the Model settings card ([config keys](#config-keys)),
+  and the addresses to connect other apps.
+
+**The model list.** With more than one model installed, a list at the top of the page shows them; one that cannot run is
+greyed out, with the reason as its tooltip. Choosing another one stops the model in memory and loads the chosen one. A
+switch the server refuses leaves the list as it was, and a toast says why (the server starts the earlier model again).
+While an answer is being written the list does not switch. It uses `GET /api/models` and `POST /api/models/load`
+([BACKENDS.md](BACKENDS.md#changing-the-model)), and each model runs with its own `strata-<model>.json` settings.
+
+**Load / Unload** in the header loads the model or frees the GPU (`POST /load`, `POST /unload`). It asks before unloading and is off
+while an answer is being written or an image is made.
+
+**Language.** About > Settings lists the page's languages: English (the default), German, French, Spanish, Japanese, Korean,
+Portuguese, Russian, Chinese and Hebrew. The header and its tabs are translated; Monitor, Images and About are still English. A
+language is a file `serve/web/locales/<lang>.json`; the English text lives in the code next to its key, and
+`python terminal/tools/web_i18n.py` checks every file for the same keys and placeholders (`--write` rewrites `en.json`). `/?lang=de`
+shows a language for one visit.
+
+Tests: `serve/test_web_*.py` and `serve/test_web_i18n.js` (Node), and a browser run against a stand-in server with no model:
+`WEBTEST_MODULES=<folder with puppeteer-core> node terminal/tools/webtest/browser_test.mjs`.
+
+### API request monitor
+
+The Monitor's list of recent requests shows the average writing speed of those requests (`Avg N.N tok/s`): all their
+written tokens over all their writing time. Its tooltip adds the prompt-reading speed.
+
+`GET /v1/trace` returns the engine's last trace events (`polystrata.trace/v1`) for profilers and
+`tools/bench_m4_quick.py`: `pin_restore`, `prefill_chunk`, `decode_window` (with `"batch": true` for the steps of a
+`--batch` engine) and `request_done`. `?since_ms=` and `?until_ms=` narrow it. The engine writes the events only with
+`--trace-events` or `STRATA_TRACE_EVENTS=1`; without them the endpoint builds `request_done` events from the request
+history (`"source": "history_fallback"`). It takes the same key as `/v1/telemetry`.
+
+Off by default, because it keeps prompts and answers in memory. Turn it on with `"api_monitor": true` or
+`terminal/serve/server.py --api-monitor`; otherwise the two endpoints answer 404. Open `/api-monitor`, or the web page's
+Requests tab, which opens it in a tab of its own, to look at the API traffic without opening a chat. It shows the model
+state, load and unload controls, active and queued requests, request bodies, output, separate reasoning and response
+bodies, with load, queue, first-token and decode timings. `GET /api/requests` returns summaries and
+`GET /api/requests?id=<id>` one request. The monitor keeps the newest 100 requests in memory until restart, 262,144
+characters per field, with visible truncation flags. Headers are not recorded. The page keeps the key you give it in that
+browser tab's session storage, and takes the API key and the theme the web page keeps in this browser, so a server with a
+key does not ask for it again. Treat the history as sensitive when PolyStrata is reachable from a network, and set an API key.
 
 ---
 
@@ -1078,15 +1249,18 @@ base_url = "http://127.0.0.1:8080/v1"
 wire_api = "responses"
 stream_idle_timeout_ms = 600000         # a first, long prompt can take minutes to read
 # env_key = "STRATA_API_KEY"            # only if the server has an api_key: the variable holding it
+
+[model_providers.strata.capabilities]
+remote_compaction = "unsupported"       # compact locally with ordinary requests (#6459)
 ```
 
 Run `codex` (or `codex exec "..."`). Codex warns `Model metadata for ... not found` for a local model name; that is expected.
 On Windows, Codex's own sandbox rejected shell commands until it was started with `-c 'windows.sandbox="unelevated"'` (a
-Codex setting, not Strata's).
+Codex setting, not PolyStrata's).
 
 **Codex's compaction** (opt-in: `"codex_compaction_cache": true`). When the context fills up (or on `/compact`), Codex sends the
 conversation once more with a summarize request and `tools: []`. The template writes tools at the top of the prompt, so that
-prompt would be read again from the start. With the option on, Strata remembers which Codex conversation sent the last
+prompt would be read again from the start. With the option on, PolyStrata remembers which Codex conversation sent the last
 non-compaction prompt (`session_id` and `thread_id`) and the tools it was rendered with, and renders a compaction request from
 that same conversation with them. It is one entry, replaced by each such prompt. A compaction of another conversation, a
 request without that metadata or a restart renders the request as sent. The prompt of a compaction then differs from the one
@@ -1096,7 +1270,7 @@ the client sent, which is why it is off by default.
 
 ## Tools from MCP servers
 
-The chat page can give the model tools from [MCP](https://modelcontextprotocol.io) servers, as LM Studio and Claude Desktop do.
+The server can give the model tools from [MCP](https://modelcontextprotocol.io) servers, as LM Studio and Claude Desktop do.
 List the servers in `strata-<model>.json` under `"mcp_servers"`, the same shape as Claude Desktop's `mcpServers` block (key
 `"mcpServers"` also works when pasted as is). Merge these fields into the existing config:
 
@@ -1110,44 +1284,33 @@ List the servers in `strata-<model>.json` under `"mcp_servers"`, the same shape 
 }
 ```
 
-Or keep them in their own file and start the server with `--mcp-config path\to\claude_desktop_config.json`. Restart Strata
+Or keep them in their own file and start the server with `--mcp-config path\to\claude_desktop_config.json`. Restart PolyStrata
 after a change.
 
-- A **program** (`command`, `args`, optional `env` and `cwd`) is started by Strata and spoken to over stdin and stdout. Node.js is
+- A **program** (`command`, `args`, optional `env` and `cwd`) is started by PolyStrata and spoken to over stdin and stdout. Node.js is
   needed for `npx` servers. An **address** (`url`, optional `headers`) uses MCP's Streamable HTTP transport (the older SSE-only
   transport is not supported). `"disabled": true` leaves an entry out.
-- Servers start with Strata. The server window says what each offers or why it did not start. The Monitor tab lists them, and
-  Chat settings has **Use tools from MCP servers** (on by default). A server that stops later is started again at its next call.
-- In the chat each call shows as a small block. The model reads the result and goes on, up to `max_rounds` rounds of calls (one round can hold several calls). At the limit
+- Servers start with PolyStrata. The server window says what each offers or why it did not start. The Monitor tab lists them. A server that
+  stops later is started again at its next call.
+- The model reads each result and goes on, up to `max_rounds` rounds of calls (one round can hold several calls). At the limit
   the model gets one final reply with no tools, using the results already found, so the answer is not cut off. A tool
   that fails or takes longer than `timeout_s` gives the model an `error: ...` result. Results longer than `max_result_chars` are
   cut with a note. Stop stops a running tool too.
-- Only the chat page uses them. API clients see the API exactly as before and keep their own tools. A request to
-  `/v1/chat/completions` opts in with `"strata_mcp": true`.
-
-**A tool server that needs a key.** Settings → Tools → Add tool server connects to a web address (http:// or https://) or starts
-a program. For a web address it sends no extra headers; the "Extra settings" lines are for a program only. When your server
-expects a key in a header (MCP Proxy and most hosted servers do), add the server to the model instead: Models → your model →
-Expert settings → Add tool server, then put the header under Credentials & environment, for example:
-
-```json
-{"proxy": {"url": "http://127.0.0.1:8096/mcp", "headers": {"Authorization": "Bearer <your key>"}}}
-```
-
-The chat and the coding assistant on that model can then use its tools. The key stays in that model's settings on this
-computer; after saving, it is shown masked.
+- Only a request that asks for them gets them: a request to `/v1/chat/completions` opts in with `"strata_mcp": true`, and
+  the tool activity comes back as chunks with a `strata_mcp` field. Other API clients see the API exactly as before and keep
+  their own tools.
 
 **Security.** MCP tools run on your PC with your user's rights, and the model decides when to call them, also because of what
 it reads (a web page or file can contain instructions). Give a filesystem server only the folders it needs, prefer read-only
-tools and add only servers you trust. If Strata is reachable from other devices, set an API key.
+tools and add only servers you trust. If PolyStrata is reachable from other devices, set an API key.
 
 ## Manage PolyStrata from your AI assistant (MCP server)
 
 `terminal/tools/strata_mcp.py` is an MCP server for Claude Code, Claude Desktop, Cursor, VS Code, Codex and other assistants. Once it is
-added you can ask your assistant to install Strata, start it or check whether it is running. In Claude Code:
+added you can ask your assistant to install PolyStrata, start it or check whether it is running. In Claude Code:
 
 ```bash
-claude mcp add strata -- python C:\Users\you\Strata\terminal\tools\strata_mcp.py
+claude mcp add strata -- python C:\Users\you\PolyStrata\terminal\tools\strata_mcp.py
 ```
 
 It has tools for status, the model list, install, start, stop, logs, a speed test and connection settings. Install runs
@@ -1161,7 +1324,7 @@ uses only Python's standard library. Config snippets for every client, the tool 
 
 Qwen3.8-Flash-Next has a vision encoder (`mmproj-Qwen3.8-Flash-Next-BF16.gguf`, 0.9 GB). Qwen3.6-35B-A3B reads pictures the
 same way with its own `mmproj-F16.gguf` ([QWEN36.md](QWEN36.md)). Pictures are **on by default** wherever a model can read
-them. The app, `strata launch` and setup use one rule for the reader:
+them. Setup uses one rule for the reader:
 
 | Graphics memory | Default reader | Cost |
 | --- | --- | --- |
@@ -1181,8 +1344,8 @@ encoder on an i9-9980HK, 8 threads: 2560x1440 (3,600 tokens) encodes in about 13
 52 s and 800x450 in about 5 s. The same picture sent again, as an agent does with its history, takes about 1 s,
 because the encoder's cache and the conversation cache both hold it.
 
-Switch pictures off with `--vision no` (or "No" in the app and `strata launch`), or pick the reader with `--vision gpu` or
-`--vision cpu`. Setup downloads the encoder and puts a small helper (`strata-vision`, Strata's own picture reader) beside
+Switch pictures off with `--vision no` (or "no" to setup's question), or pick the reader with `--vision gpu` or
+`--vision cpu`. Setup downloads the encoder and puts a small helper (`strata-vision`, PolyStrata's own picture reader) beside
 the engine. Where no reader exists, pictures stay off and the screen says so (the Intel Arc engine has none yet). On AMD the
 card's reader is `strata-vision-hip`; if it cannot start, the server starts the CPU reader and prints one line ([AMD_HIP.md](AMD_HIP.md)).
 
@@ -1221,7 +1384,7 @@ print(r.choices[0].message.content)
 Anthropic API: an `image` block with a `base64` (or `url`) source. JPEG, PNG, BMP, GIF, WebP, TIFF and AVIF work (the last
 ones are converted to PNG first). Chat apps with image upload work the same way.
 
-**How it works inside.** The encoder turns the picture into rows of the width of the model's word embeddings. Strata puts them
+**How it works inside.** The encoder turns the picture into rows of the width of the model's word embeddings. PolyStrata puts them
 where the prompt has `<|image_pad|>` tokens and gives each its 2-D position (row and column; interleaved M-RoPE). Answers
 match llama.cpp's multimodal implementation token for token on our test images.
 
@@ -1236,8 +1399,10 @@ bits of the answer: a switch that changes rounding can change a greedy answer at
 
 | Setting | Applies to | Off switch | What it does |
 | --- | --- | --- | --- |
-| `STRATA_PREFILL_CPU_SHARE` (`auto`, cap `STRATA_PREFILL_CPU_SHARE_MAX=1024`) | CUDA, one GPU, no `--batch`, prompt chunks under 1,024 tokens | `STRATA_PREFILL_CPU_SHARE=0` | The CPU pool computes the experts few of the chunk's tokens route to, while the GPU works on the rest. `auto` measures per layer how long each side takes and checks that sharing pays. Skipped with one log line when RAM or commit is short. Output changes in the last bits. Layer split, batch slots and HIP keep it off unless you set it. |
-| `STRATA_ROUTE_TAIL_SKIP` (7) | CUDA, and HIP gfx1200/gfx1201; one GPU or a layer split | `STRATA_ROUTE_TAIL_SKIP=0` | A missed expert that every token of a verify window routes at rank 7 or lower is neither copied nor computed. Not applied when every expert is in VRAM, with `--batch` slots, with a peer tier or helper GPU, on other HIP and SYCL, or when 90% or more of the experts are cached (`STRATA_TAIL_SKIP_MAX_CACHED=<percent>` moves that line; it is 60% on an AMD layer split). Answers differ slightly from a run without it. |
+| `STRATA_PREFILL_CPU_SHARE` (`auto`, cap `STRATA_PREFILL_CPU_SHARE_MAX=1024`) | CUDA, one GPU, no `--batch`, prompt chunks under 1,024 tokens | `STRATA_PREFILL_CPU_SHARE=0` | The CPU pool computes the experts few of the chunk's tokens route to, while the GPU works on the rest. `auto` measures per layer how long each side takes and checks that sharing pays. Skipped with one log line when RAM or commit is short. Output changes in the last bits. Layer split, batch slots and HIP keep it off unless you set it. On a layer split the explicit `STRATA_PREFILL_CPU_SHARE=auto` works (2x RTX 5090 with a PCIe 4.0 x2 + x8 board, UD-Q4_K_XL, one 1,024-token prompt 1,958 -> 986 ms). |
+| `STRATA_PREFILL_CPU_SHARE_NT=N` (9-256) | CUDA, with the share on | unset (the share takes only experts of at most 8 tokens) | The CPU share may also take the experts up to N tokens of a chunk (cheapest first); the pool runs such an expert as jobs of 8 tokens that share its weights, each row the same bits whatever the job. Opt-in: the chunk limit `STRATA_PREFILL_CPU_SHARE_MAX` must be raised with it to reach 4K prompts. RTX 5090 on PCIe 4.0 x8 (14 GB/s), 32 pool workers on a Xeon 8352V, UD-Q4_K_XL, `STRATA_PREFILL_CPU_SHARE=auto STRATA_PREFILL_CPU_SHARE_NT=32 STRATA_PREFILL_CPU_SHARE_MAX=8192`: prompt of 1,024 / 2,048 / 4,096 / 8,192 / 12,000 tokens 1,292 -> 956 / 1,832 -> 1,392 / 4,272 -> 1,828 / 4,455 -> 3,244 / 4,694 -> 4,254 ms, 16K and up slower with a limit that high (5.0 -> 5.6 s at 16K); forced-token KL against the FP16 path (fixed share 0.5, N=64, limit 8192) 0.01155 against 0.01096 without the share (ratio 1.054 [0.993, 1.120]). |
+| `STRATA_PREFILL_CPU_SHARE_AUTO=0` | CUDA, one GPU, the default-armed CPU share, compute capability 12.0 (RTX 50 series, PRO Blackwell); `=1` asks for it on any CUDA card | `STRATA_PREFILL_CPU_SHARE_AUTO=0` (the share keeps its 3,072-token limit and 8-token experts) | The default share's chunk limit and expert width follow the card's PCIe link (the start-up probe), the experts the card does not hold and the CPU pool: a chunk streams every missing expert in one pass whose time F (bytes of the missing experts / the link) does not depend on the chunk, while the share path grows with it, so the share pays up to a length T* that grows with F. RTX 5090, UD-Q4_K_XL, 8,056 of 24,576 experts on the card, T* measured as where the share with 32-token experts meets the default: 4.2K tokens at 53.6 GB/s (F 0.97 s, 15 pool workers), 8.8K at 28.3 GB/s (1.83 s, 22 workers), 14.0K at 14.1 GB/s (3.67 s, 32 workers), 19.7K (32-token experts) and 25K (64-token experts) at 3.6 GB/s (14.4 s). The limit is 3.4 x F tokens (F in ms; a margin under T*), less above F = 3.67 s, between 3,072 and 20,480, scaled down for pools below 22 workers; experts of up to 32 tokens go to the CPU where the limit is above 3,072 (64 from F = 3 s). The engine prints one `CPU share rule:` line. `STRATA_PREFILL_CPU_SHARE_MAX` and `STRATA_PREFILL_CPU_SHARE_NT` set the two numbers by hand and win; an explicit `STRATA_PREFILL_CPU_SHARE` is taken as it is. Measured prompt time against the default (limit 3,072, 8-token experts): 14.1 GB/s 1K / 2K / 4K / 8K / 12K tokens x0.85 / 0.86 / 0.49 / 0.73 / 0.91 (4,273 -> 2,077 ms at 4K), 28.3 GB/s 4K 2,153 -> 1,425 ms; 53.6 GB/s unchanged. On a layer split of such cards the share is armed by default too when the stages' stream floors, summed, raise the limit above 3,072 (2x RTX 5090, PCIe 4.0 x2 + x8: 1K / 4K / 16K / 32K tokens x0.41 / 0.38 / 0.64 / 0.62 of the split without it, decode level); `STRATA_PREFILL_CPU_SHARE_AUTO=0` keeps the share off on a split. Output changes in the last bits where the CPU takes more than the default's experts: forced-token KL against the FP16 path 0.01096-0.01137 with the wide share against 0.01035-0.01119 without it (ratio 0.98-1.05, every interval contains 1). |
+| `STRATA_NO_KQ512=1` | x86 CPUs with AVX-512 VNNI, Unsloth UD-Q4_K_XL files | unset (on) | The CPU experts' Q4_K gate/up rows and Q5_1 / Q8_0 down rows run in 512-bit VNNI lanes for groups of 8 tokens and more (the CPU prompt share's jobs; a decode window's 2-7 token groups ran 1-6% slower on them), bit for bit what the one-token dot gives; checked against the build's own dot on first use. `STRATA_KQ512_MIN=N` moves the token floor. |
 | PCIe share from the CPU's speed | CUDA, one GPU or a layer split, no `--pcie-frac` | `--pcie-frac N` always wins; `STRATA_PCIE_FRAC_DEFAULT=old` keeps the probe-only rule; `STRATA_PCIE_AUTO_SPLIT=0` keeps the fixed probe share on a CUDA layer split; `STRATA_PCIE_K_RULE=0` and `STRATA_PCIE_SHARE_MAX=0.60` keep the 0.2.10 rule | The share starts at the probe's value and is refined in the first decode windows from the CPU pool's time per missed expert: `L / (L + k R)`, rounded to 0.05 and kept between 0.10 and 0.95, changed at most three times. k is 1.85 from a pool rate R of 30 GB/s of expert bytes and falls linearly to 0.8 at 12 GB/s (a weak pool is compute-bound), so a strong pool gets exactly the 0.2.10 shares (below 0.60) and a weak one up to 0.95. A CUDA layer split refines each stage by its own probed link. Integrated GPUs (Strix Halo and the other APUs) and `STRATA_DEFAULTS=026` keep k 1.85 and 0.60; on HIP the layer-split refinement stays opt-in (`STRATA_PCIE_AUTO_SPLIT=1`). Each change prints a `PCIe share:` line. On HIP it is the default for gfx1200/gfx1201 and for a discrete gfx103x card (RX 6000, #4007); `STRATA_PCIE_FRAC_DEFAULT=auto` turns it on for other HIP parts. Measured on an RTX PRO 6000 (12 GB free): 2 x 12 GB layer split +12% decode; one card with 4 pool workers 56 -> 79 tok/s, 2 workers 31 -> 63, 32 workers unchanged. Output changes in the last bits (first-window KL 0.03 on the decode-window yardstick, the same as the single-card rule). |
 | Chunk follows the host's memory | Linux file tier | `STRATA_PREFILL_HOST_PLAN=0` | See [Linux file tier](#linux-file-tier). |
 | Fused int8 prompt experts | gfx12 (R9700): IQ3_S and IQ3_XXS packs. 12.0 NVIDIA cards with 80 or more SMs: IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS gate/up | `STRATA_PF_FUSED=0` | Replaces the MMQ prompt kernels. `STRATA_PF_FUSED=1` opts in every covered format on other cards (on HIP gfx11 and gfx1200/gfx1201 too; see [AMD_HIP.md](AMD_HIP.md)). |
@@ -1253,6 +1418,37 @@ bits of the answer: a switch that changes rounding can change a greedy answer at
 `STRATA_STAGER_SLEEP=1` makes the prompt-staging threads sleep while they wait on Windows too (they sleep on Linux and spin on
 Windows by default, which is a little faster). Use it when sharing the machine matters more than speed. `=0` forces spinning on Linux.
 
+### Route tail skip (`STRATA_ROUTE_TAIL_SKIP`): off by default since 0.2.17
+
+A missed expert (one that is not on the card) that every token of a verify window routes at rank 7 or lower is neither copied nor
+computed: its weight is dropped. It applies on CUDA and on HIP gfx1200/gfx1201, with one GPU or a layer split. It does not apply
+when every expert is in VRAM, with `--batch` slots, with a peer tier or helper GPU, on other HIP and SYCL, or when 90% or more of
+the experts are cached (`STRATA_TAIL_SKIP_MAX_CACHED=<percent>` moves that line; it is 60% on an AMD layer split). Answers differ
+slightly from a run without it.
+
+- **Default.** Off, in every mode. Setup writes `STRATA_ROUTE_TAIL_SKIP=0` into the Unsloth run configs, and PolyStrata sets the same
+  value at every engine start when neither the run config nor your own environment names the setting,
+  so an install made before 0.2.17 starts with it off too. Engine 0.1.62 and older read an unset value as rank 7 on CUDA; the
+  engine itself will read an unset value as off from 0.1.63.
+- **Turn it on.** `STRATA_ROUTE_TAIL_SKIP=7` in the `"env"` of the model's run config. Your own environment
+  variable is used when the run config has no entry; a value in the run config wins over it. `1` to `9` choose another rank;
+  only 7 was measured. This is the Qwen3.8-Flash-Next engine's setting; strata-poly's `--tail-skip` is its own
+  ([BACKENDS.md](BACKENDS.md)).
+- **Speed and quality** (UD-Q4_K_XL, RTX 5090, DFlash2 `--spec 6`, 48 prompts, 12,288 forced-token positions, KL against exact
+  routing; `phaseA-tests/bw/DECISION-TAIL-SKIP.md`):
+
+| Arm | KL against exact routing, all positions [95% interval] | Top-1 equals the exact text |
+| --- | --- | --- |
+| Skip off (exact routing), all experts in RAM | 0 (it wrote the text) | 100% |
+| Skip on (rank 7), all experts in RAM | 0.01260 [0.00981, 0.01612] | 97.30% |
+| Skip off, `--resident-budget-gib 40` | 0.00712 [0.00488, 0.01073] | 98.12% |
+| Skip on (rank 7), `--resident-budget-gib 40` | 0.01331 [0.00978, 0.01858] | 97.23% |
+
+  Decode, 300 new tokens, 2 interleaved rounds, skip on / skip off: all experts in RAM 94.5 / 73.4 tok/s (x1.29, mean of five
+  prompt kinds, x1.16 to x1.40 by kind); `--resident-budget-gib 40` 72.3 / 58.5 tok/s (x1.24, x0.95 to x1.54 by kind). Prompt speed
+  with it on is 0.96, 0.97, 0.98 and 0.98 of skip off at 4K, 16K, 32K and 65K tokens. Earlier measurements on 2-3-bit packs are in
+  [History](#history--older-measurements) (KL 0.0058 / 0.0056 on an RTX 3060 and 0.0032 / 0.0030 on an RTX A4000).
+
 ### Opt-in switches
 
 None changes the default answers unless the table says so. Each was measured against the default with interleaved off/on
@@ -1263,25 +1459,30 @@ them on your own card.
 | --- | --- | --- | --- |
 | `STRATA_ADAPT_OVERLAP=1` | One GPU, the whole arena in RAM, no `--adapt-async`, `--pipeline-windows`, `STRATA_ADAPT_LAG`, `STRATA_ADAPT_NOWAIT`, `STRATA_DMA_BATCH`; never on a layer split | The adaptive tier's copies land while the next window runs, with the same tokens. The startup log names the state and why it cannot run. | Gains on RTX A4000 and Tesla P100 (+4 to +8%), loses on an RTX 5070 under Windows and an RTX 5090 Laptop. Opt-in on every backend. With the per-card defaults set `STRATA_ADAPT_LAG=1 STRATA_ADAPT_NOWAIT=0` beside it. |
 | `STRATA_ADAPT_LAG=2` | CUDA | The window takes the adaptive tier's swaps once they are two windows old. | Gains on a Tesla P100; on by default on sm_86 and sm_60. |
-| `STRATA_ADAPT_FETCH=1\|2` | CUDA, one GPU, serial windows, a PCIe share (`--pcie-frac`), no `--batch`, `--pipeline-windows`, `--adapt-async`, `--pcie-mode dma\|direct`, `STRATA_ADAPT_OVERLAP=1` | The PCIe share takes each layer's most-routed misses, and a fetched expert routed at least `STRATA_ADAPT_FETCH_MIN` (1) and `STRATA_ADAPT_FETCH_MARGIN` (0.5) more than the layer's least-routed resident expert that the window does not route is copied straight into that expert's slot and becomes resident. `=2` leaves the tier's own swaps out of a layer where an admission ran since the tier's last round. The startup log names the state and why it cannot run; `STRATA_ADAPT_FETCH_VERIFY=1` (`strata generate`) reads every admitted slot back. | IQ3_S on an RTX PRO 5000 with a 3,896-slot cache (16% of the experts) and `--pcie-frac 0.25`: decode `=2` +10.2%, `=1` +5.0% (4 rounds, same-arm spread -0.8%), hit rate 54-61% to 71-78%; token forcing over 14,167 tokens: mismatch 2.73% against 2.53% and 2.53% for two unset arms, +0.19 pt (90% CI -0.02 to +0.42), PASS. Opt-in; the PR's NVFP4 pack gave -5.6% a round. |
+| `STRATA_ADAPT_FETCH=1\|2` | CUDA, one GPU, serial windows, a PCIe share (`--pcie-frac`), no `--batch`, `--pipeline-windows`, `--adapt-async`, `--pcie-mode dma\|direct`, `STRATA_ADAPT_OVERLAP=1` | The PCIe share takes each layer's most-routed misses, and a fetched expert routed at least `STRATA_ADAPT_FETCH_MIN` (1) and `STRATA_ADAPT_FETCH_MARGIN` (0.5) more than the layer's least-routed resident expert that the window does not route is copied straight into that expert's slot and becomes resident. `=2` leaves the tier's own swaps out of a layer where an admission ran since the tier's last round. The startup log names the state and why it cannot run; `STRATA_ADAPT_FETCH_VERIFY=1` (`strata generate`) reads every admitted slot back. | IQ3_S on an RTX PRO 5000 with a 3,896-slot cache (16% of the experts) and `--pcie-frac 0.25`: decode `=2` +10.2%, `=1` +5.0% (4 rounds, same-arm spread -0.8%), hit rate 54-61% to 71-78%; token forcing over 14,167 tokens: mismatch 2.73% against 2.53% and 2.53% for two unset arms, +0.19 pt (90% CI -0.02 to +0.42), PASS. Opt-in; the PR's NVFP4 pack gave -5.6% a round. Default `=2` on a compute capability 12.x card with 16 GiB or less (`=0` turns it off; the start line says when a run does not use it, for example in the resident RAM mode). 2x RTX 5060 Ti 16 GB, UD-Q4_K_XL, 3 paired rounds: decode +4 to +43% by kind (medians 1.087 to 1.325), hit rate 54.4% to 62.0%, KL ratio 0.948 [0.830, 1.063]. RTX 5070 12 GB, IQ3_S, 28 GiB RAM budget, 3 paired rounds: not used (resident RAM mode), decode medians 0.966 to 1.054 of `=0`, hit rate 53.6% and 53.5%. |
 | `STRATA_STAGE_PIN=1` | GGUF read in place | Page-locks the stage buffers the cache fill copies from. Unset, it stays off: with it on, IQ3_S decode was corrupted after a 4096-token prompt in an earlier release gate. | Keep off until that is fixed. |
 | `STRATA_PCIE_BALANCE=1` | CUDA, one GPU, no `--batch`, no `--pcie-frac` | Each verify layer reads over PCIe the number of its missed experts that balances the two sides. | Helps an RTX A4000 arena (+5.6%), hurts others slightly. |
 | `STRATA_GDN_CHUNKED=1` | CUDA, 128 or more SMs by itself (`=2` forces it); HIP gfx1100-gfx1102, gfx1150, gfx1151 | The DeltaNet recurrence of the prompt in chunks of 32 tokens (CUDA) or 16-token WMMA chunks (HIP). Changes rounding. | 1.8x on the recurrence on an RTX 5090; slower on smaller cards. See [AMD_HIP.md](AMD_HIP.md#opt-in-chunked-prompt-gdn-on-gfx11). |
 | `STRATA_FS_SLOTS=N` | CUDA | Foresight swap space: N VRAM slots per layer refilled with missed and predicted experts. | The smaller cache cost more than the slots returned in every box measured. Left off. |
+| `STRATA_L3_PF=1` | CUDA, one GPU, a native pack with its experts in RAM, an AVX2 CPU; not with the NUMA split | After each layer the CPU workers run the next layer's router on this layer's input, pick its 4 most likely experts that are not in VRAM (`STRATA_L3_PF_TOP`, 1-16) and read them from RAM into their caches while the GPU works. The next batch of CPU work stops the reading. Each worker always computes the same rows of every expert (`STRATA_POOL_STATIC=1` alone), so it computes the rows it read; a native layer call then runs as two phases instead of `STRATA_POOL_DEP`'s one batch. The output does not change. The routers take 120 MiB of RAM. The startup log says when it is on or why it is off. | RTX 3090 at PCIe 4.0 x8 with a Ryzen 9 5950X and DDR4, against 0.1.64 with its defaults: decode +5.8% on short prompts and +6.0% on a 142K-174K token agent session. Top 2 to 8 gave about the same; static rows alone gave nothing. Measured on one machine only. |
 | `--prefill-head-alias` | `--serve`, one GPU | The output head's VRAM holds the prompt buffers while a prompt is read ([PREFILL_HEAD_ALIAS.md](PREFILL_HEAD_ALIAS.md)). | For 8 GB cards. |
 | `STRATA_EMB_REUSE_ACCOUNT=1` | CUDA | The planner counts the VRAM saved because the half-output buffer `bo` reuses the embedding buffer `emb`, so the auto chunk can grow. Changes prompt rounding. | Prompt about +3.9% on an RTX 3060, no KL measurement yet. |
 | `STRATA_VERIFY_ASYNC_LAUNCH=1` | CUDA, single-request verifier | Runs the CUDA graph launch of a verify window on a separate host thread so the caller keeps serving CPU expert doorbells. A diagnostic for Compute Sanitizer runs. | |
-| `STRATA_CPU_IQ_ALL_EXACT1=1` | AVX2 CPUs without AVX-512 | Strata's AVX-2 decode for one-token i-quant gate/up rows, with ggml's float order, so the output does not change. On by default on sm_86. | End to end +0.4 to +2.5%, so left off elsewhere. |
+| `STRATA_CPU_IQ_ALL_EXACT1=1` | AVX2 CPUs without AVX-512 | PolyStrata's AVX-2 decode for one-token i-quant gate/up rows, with ggml's float order, so the output does not change. On by default on sm_86. | End to end +0.4 to +2.5%, so left off elsewhere. |
 | `STRATA_Q2_BITPLANE=1` | AVX2 CPUs without AVX-512 | A bit-plane row kernel for Q2_0. Changes the last bits. | |
 | `STRATA_NO_AVXVNNI=1` | CPUs with AVX-VNNI | Turns the AVX-VNNI row forms off (they give the same bits, 4-25% faster rows). | A diagnostic. |
+| `STRATA_VNNI_TIER=1` | Native packs on CPUs with AVX-512 F/DQ/BW/VL and VNNI, without VBMI (e.g. Cascade Lake) | Enables the 512-bit VNNI Q2_0, supported i-quant and Q5_0 rows, and activation quantizer. Set it in the engine's environment before starting. `STRATA_FORCE_AVX2=1` and `STRATA_FORCE_ISA=avx2\|avx\|sse` still cap dispatch. NVFP4 and trellis rows, and the canonical Q2_0 pack, still require VBMI. | Off by default: these rows round differently from the AVX-2 rows. No speed gain is assumed. |
 | `STRATA_PREFILL_EQUAL=1` | CUDA | A prompt segment is read in chunks of equal size, not full chunks and a short last one. Changes rounding. | |
 | `STRATA_OWNED_PRICE=exact` | CUDA | The cache sizing prices the prompt path's own buffers by their real allocation. | |
+| `--stage-ring 1` (`STRATA_POLY_STAGE_RING=1`) | `strata-poly` | A prompt batch's staged experts go through the staging buffer's two halves in turn, each half copied while the other is multiplied. No more VRAM; needs `--stage-ahead`. | |
+| `STRATA_POLY_SME_PREFILL=auto` (or `1`, `0`) | `strata-poly`, Macs whose CPU has SME (M4 and newer) | `auto` lets the CPU's SME units take a share (0.15) of the experts of short prompt reads (24 to 1,024 tokens) with `--prefill-cache-bias` when read-ahead is off; on an older Mac it stays off. `1` takes a share (0.25, `STRATA_POLY_SME_SHARE`) of every read of 64 rows or more. | Not measured here. |
+| `--swap-adaptive` (`STRATA_METAL_SWAP_ADAPTIVE=1`) | `strata-poly`, Metal | Throttles bursts of expert-cache swaps by how much host RAM is available, to avoid swap stalls on unified memory. `run-qwen4.sh` passes it on Macs of 24 GB or less in the Linger modes. | |
 | `--lookup-max-t N` (up to 16), `--lookup-sizes A,B` | CUDA, one conversation on one GPU (a layer split, batch and pipelined windows stay at 8) | Prompt-lookup windows up to N tokens while the MTP keeps `--spec`. A window past 8 tokens runs as two groups of 8; each size is a CUDA graph of its own (about 20-35 MiB), a size that finds no VRAM is dropped. Same answers on file rewrites. On by default at 12 in the serve engine of the 8-row CUDA build on one GPU (no batch, DFlash2 or layer split); `--lookup-max-t 0` or `STRATA_LOOKUP_MAX_T=0` turns it off. | File rewrites and the edit turns of an agent loop decode +11 to +14% (RTX A6000 IQ3_S, greedy and sampled), +13 to +18% on a Tesla P100 IQ3_XXS; ordinary prose and code are within 1% at 12. 16 gains 1-3 points more on rewrites and costs 3-4% on some prose. A wide-window build (`-DSTRATA_WINDOW_MAX_T=12` or 16) gains less (+7 to +9%) and is not needed. |
 | `STRATA_PF_GROUP_SCRATCH=1`, `STRATA_PF_HC_REGION=1` | CUDA, prompt path on MMQ (not the fused int8 experts) | The prompt path's gate/up output, SwiGLU and q8_1 copy hold one expert group's rows, and the hyper-connection read's scratch shares the attention/MoE region. Same bits at an equal chunk. A line at start says when they took effect or why GROUP_SCRATCH is ignored. | Frees 0.3-0.5 GiB of borrowed cache slots so `--prefill auto` can pick a bigger chunk; the speed gain showed only with `STRATA_PREFILL_CPU_SHARE=0` (+7 to +11% on an emulated 8 GB card), because the bigger chunk leaves the CPU-share range. |
 | `STRATA_PW_WITH_BATCH=1` | CUDA/HIP layer split with `--pipeline-windows 2` and `--batch` slots | A request that is alone keeps the pipelined windows beside the batch slots; batch windows run without them. | 2x RTX A6000 IQ3_S: lone request +14% on code, +9% on a file rewrite, +3% on a long decode; two requests at once not slower. The second verifier takes about 270 MiB of the first card. |
 | `STRATA_MTP_ROOM_MIN=TOKENS` | CUDA, `--serve` with `--mtp`, no `--batch` | A request that reads at least TOKENS prompt tokens uses the draft layer's 512 decode-only experts (about 675 MiB) as extra ring slots while it is read, then gets them back. | The author measured +17 to +23% prompt on an 8 GB RTX 2060 SUPER; on a P100 limited to 8 GB (ring 8 to 311 slots) it gave +0.5% (CPU share off) and nothing with defaults. Off by default. |
 | `STRATA_IQ_MT_MIN=1`, `STRATA_IQ3S_MT1=1` | CPU | See [Draft layer](#draft-layer) (reproducible output; the second gives IQ3_S the multi-token kernel for one token on Alder Lake and later without AVX-512). | |
-| `STRATA_ROUTE_PRIOR`, `STRATA_ROUTE_RESIDENT`, `STRATA_ROUTE_RESIDENT_MTP` | CUDA | Routing changes that add speed and also add KL. | Off by default. `STRATA_ROUTE_PRIOR=1.5` makes the router prefer experts that are already on the card; it is the one worth trying, on a discrete NVIDIA card of 13 GiB or less (an RTX 3060 12 GB, IQ3_XXS: story +15%, code +37% decode against off). It is an opt-in because it can repeat itself and give weaker results in long agent sessions (#4402; our own check on that card: out of 10 agent tasks 4.5 passed on average over 4 runs at 1.5, against 5.6 over 7 runs with the prior off, where the off runs alone ranged from 4 to 6; a stronger setting, 2.0, showed copy and code defects). Recommended for a 12 GB card used mostly for chat and short answers, not for long agent runs. 0.2.7 turned 1.5 on by itself on those cards and 0.2.8 took that back (owner decision of 2026-10-29): with nothing set, the engine routes exactly as 0.2.6 did (the same as `STRATA_ROUTE_PRIOR=0` and as `STRATA_DEFAULTS=026`). Turn it on: the Expert-settings row "Faster answers on 12 GB NVIDIA cards" (it writes `STRATA_ROUTE_PRIOR=1.5`; shown only for a discrete NVIDIA card of 13 GiB or less), `strata launch --set STRATA_ROUTE_PRIOR=1.5`, or the variable itself. Any value you set wins on every card; it is never on by itself. |
+| `STRATA_ROUTE_PRIOR`, `STRATA_ROUTE_RESIDENT`, `STRATA_ROUTE_RESIDENT_MTP` | CUDA | Routing changes that add speed and also add KL. | Off by default. `STRATA_ROUTE_PRIOR=1.5` makes the router prefer experts that are already on the card; it is the one worth trying, on a discrete NVIDIA card of 13 GiB or less (an RTX 3060 12 GB, IQ3_XXS: story +15%, code +37% decode against off). It is an opt-in because it can repeat itself and give weaker results in long agent sessions (#4402; our own check on that card: out of 10 agent tasks 4.5 passed on average over 4 runs at 1.5, against 5.6 over 7 runs with the prior off, where the off runs alone ranged from 4 to 6; a stronger setting, 2.0, showed copy and code defects). Recommended for a 12 GB card used mostly for chat and short answers, not for long agent runs. 0.2.7 turned 1.5 on by itself on those cards and 0.2.8 took that back (owner decision of 2026-10-29): with nothing set, the engine routes exactly as 0.2.6 did (the same as `STRATA_ROUTE_PRIOR=0` and as `STRATA_DEFAULTS=026`). Turn it on: `"STRATA_ROUTE_PRIOR": "1.5"` in the `"env"` of the model's run config, or the variable itself (the Strata project's app has an Expert-settings row for it). Any value you set wins on every card; it is never on by itself. |
 | `STRATA_HOST_CORE=last\|sibling` (or `--host-core`) | Windows | `last` puts the host thread on the last physical core, away from the core that gets the GPU's interrupts. `sibling` keeps it on the first core's other hardware thread, so the workers keep every core. The default `first` leaves a hybrid CPU as it is. | One layer-split box went from a ±6% swing to steady and 8% faster. |
 | `--pool-affinity measure` | Hybrid CPUs, native packs | Times the `all` and `p-cores` layouts at start (about a second) and takes the faster. The measurement is taken once; where the E-cores' speed changes while the engine runs, `--pool-affinity p-cores` is the steady choice. | |
 | `STRATA_KEEP_EMPTY_TURNS=1`, `STRATA_TOPK_STREAM=0` | | See [TROUBLESHOOTING.md](TROUBLESHOOTING.md). | |
@@ -1424,7 +1625,7 @@ thread of every core first. The engine reads the pairing from the system (Window
 showing only the first logical processors busy does not mean the pool is misplaced. The CPU picture encoder is a separate process
 that the OS places.
 
-`--pool-cores LIST` (or `STRATA_POOL_CORES=LIST`, `"pool_cores": "2,4,6,8"` in the config, or `strata launch --pool-cores 2,4,6,8`)
+`--pool-cores LIST` (or `STRATA_POOL_CORES=LIST`, `"pool_cores": "2,4,6,8"` in the config)
 pins the workers to exactly these logical processors, in this order. Use it to leave cores for other programs, use one chiplet
 or test a layout. The list is numbers, ranges and `first-last:step` (`0,2,4,6`, `2-14:2`), as Task Manager and `lscpu` show them.
 The worker count is the length of the list; `--pool-workers N` takes the first N entries. Nothing is refused. The engine warns
@@ -1453,7 +1654,7 @@ moves threads only and never changes a result.
 <a id="experimental-speed-projection"></a>
 ## Experimental speed projection (experimental, off by default)
 
-This is an experiment. It ships with Strata and stays off unless you turn it on. It is a 480 KB control vector for the original
+This is an experiment. It ships with PolyStrata and stays off unless you turn it on. It is a 480 KB control vector for the original
 Qwen3.8-Flash-Next (`data/experimental-speed-projection/`, not Swift 1.5). After each of layers 4-44 the engine removes one
 direction from every hyper-connection stream: `h -= (h . v) v`.
 
@@ -1471,7 +1672,7 @@ your own prompts. The Monitor marks every request ESP or stock.
 ```
 
 The engine log then says `control vector mode = project, dir = per-layer, layers 4..44 (41 steered)`. A loaded vector is on for
-every request unless it says otherwise: Chat settings has a switch, and the API takes `"experimental_speed_projection": false`
+every request unless it says otherwise: the API takes `"experimental_speed_projection": false`
 (config default: `"sampling": {"experimental_speed_projection": false}`). Switching drops the conversation cache once. Switched
 off, the output is token for token the stock model's.
 
@@ -1486,8 +1687,10 @@ that one compute capability. The identity gate (10 prompts plus exact_pp 4K/20K,
 | Architecture | On by default | Off switch |
 | --- | --- | --- |
 | sm_86 (RTX 3050-3090, RTX A2000-A6000) | `STRATA_ADAPT_NOWAIT=1`, `STRATA_ADAPT_LAG=2`, `STRATA_CPU_IQ_ALL_EXACT1=1`, `STRATA_SIDE_MIXER=2`, `STRATA_ATTN_DAILY=1`, `STRATA_GR_UP75=1`, `STRATA_GU_SWIGLU=1`, `STRATA_QSA_ROWS=1`, `STRATA_B6_MMVQ_ROWS=1` | `STRATA_SM86_PERF=0` |
+| sm_70 (Tesla V100 / Titan V / Quadro GV100) | `STRATA_ADAPT_OVERLAP=1`, `STRATA_SM70_TABLE=1`, `STRATA_B6_MMVQ_ROWS=1`, `STRATA_TSUM=1`, `STRATA_SMALL_UNR=3`, `STRATA_GR_NORM_FAST=1`, `STRATA_SIDE_MIXER=2`, `STRATA_ARGMAX_ROWS_SM70=1`, `STRATA_LFUSE=1`, `STRATA_GDN_SPLIT=1`, `STRATA_SH_STREAM=1`, `STRATA_Q80_ROWS1=1`, `STRATA_NO_MMVQ_ROWS2=1`, `STRATA_CPU_IQ_ALL_EXACT1=1`, `STRATA_GR_Q8_DOWN_MODE=2`, `STRATA_GR_Q8_UP_COLS=16`, `STRATA_GR_Q8_UP_MODE=2`, `STRATA_SCORES_HALVE=1`, `STRATA_SCORES_THREAD=1`, `STRATA_TOPK_SAMPLE=1`, `STRATA_SELECT_LONG=1` | `STRATA_SM70_PERF=0` (and `STRATA_DEFAULTS=026`) |
 | sm_60 (Tesla P100) | `STRATA_ADAPT_NOWAIT=1`, `STRATA_ADAPT_LAG=2`, `STRATA_SIDE_MIXER=2`, `STRATA_FUSE_WAIT=2`, `STRATA_B6_MMVQ_ROWS=1`, `STRATA_FUSE_DECODE=1`, `STRATA_GR_UP75=1` | `STRATA_SM60_PERF=0` |
 | sm_120 (RTX 50 and RTX PRO Blackwell) | `STRATA_SIDE_MIXER=2`, `STRATA_ATTN_DAILY=1`, `STRATA_GR_UP75=1`, `STRATA_GR_DOWN_TG=1`, `STRATA_GU_SWIGLU=1` | `STRATA_SM120_PERF=0` |
+| sm_121 (GB10, DGX Spark) | the six of its own table ([DGX_SPARK_LINUX.md](DGX_SPARK_LINUX.md)), and of the sm_120 set `STRATA_ATTN_DAILY=1` and `STRATA_GR_DOWN_TG=2` (measured there, same bits); the rest of the sm_120 set measured level or slower on a GB10 and stays off | `STRATA_SM121_PERF=0` |
 
 `STRATA_ADAPT_OVERLAP=1` does not run beside `STRATA_ADAPT_LAG` / `STRATA_ADAPT_NOWAIT`: set `STRATA_ADAPT_LAG=1
 STRATA_ADAPT_NOWAIT=0` with it. Switches that did not pay or were mixed are left out of every set: `STRATA_EXPDEC`,
@@ -1503,7 +1706,8 @@ On 12.0 cards (sm_120) these also apply:
   on an RTX 40 card by us (same output bit for bit): `STRATA_MMVQ_IL_89=0` or `STRATA_DEFAULTS=026` turns them off.
 - With 80 or more SMs the native packs' prompt experts run on the fused int8 kernels (`STRATA_PF_FUSED`) for IQ2_S, IQ3_XXS,
   IQ3_S and IQ4_XS gate/up. IQ2_XXS and IQ2_XS keep MMQ. Smaller 12.0 cards (an RTX 5070 with 48 SMs) keep MMQ because the fused
-  kernels were 4.7% slower on 20K prompts there. `STRATA_PF_FUSED=0` keeps MMQ.
+  kernels were 4.7% slower on 20K prompts there. `STRATA_PF_FUSED=0` keeps MMQ in a build that has it. The release builds have no MMQ
+  (0.2.16 and later): there `=0` runs the prompt experts on the native int8 kernels, which measured slower at 7K to 20K tokens (#6251).
 - `--spec 4 --spec-min-p 0.5` stays the default depth.
 - Setup (Linux, not WSL): when the RAM covers the model's need plus the n-gram table plus 16 GB (Q2_0 93 GB, IQ3_S 107 GB), the table
   is kept in RAM (`--ple-io ram`), so a new prompt does not wait for its rows from the SSD. With RAM short, ram mode costs
@@ -1519,6 +1723,11 @@ never changed. `STRATA_ROUTE_PRIOR` raises KL and is an opt-in again in 0.2.8 (0
 
 ## strata-poly: flash attention for prompt reading (on by default; `STRATA_FATTN=0` turns it off)
 
+strata-poly is built without llama.cpp by default; its build takes this kernel from `src/poly/fattn_mma_d256.cuh`,
+llama.cpp's kernel cut down to the shapes below, with the same sums as the copy a `-DSTRATA_POLY_MMQ=ON` build
+compiles from llama.cpp's headers. (0.2.19-poly.1 and 0.2.20-poly.1 left it out of the default build, and their
+prompts read through the old path below.)
+
 For strata-poly's Qwen3.6 family, including Ornith 122B (heads of 256 values, 8 or 16 heads a group), on an
 Ampere or later NVIDIA card. A prompt batch's attention runs through llama.cpp's flash-attention kernel
 (`src/poly/fattn_mma.cuh`, a copy of `fattn-mma-f16.cuh` with the causal mask computed in the kernel) instead of
@@ -1526,7 +1735,7 @@ two cuBLAS products and a softmax over scores in memory. Under the q8_0 cache (`
 dequantized to fp16 in the attention's existing score scratch; an fp16 cache is read where it lies. No VRAM is added.
 The server logs `STRATA_FATTN: prompt attention through llama.cpp's flash-attention kernel`. Decode, Turing, HIP and
 other models keep the old path, and so does `STRATA_FATTN=0`. It was opt-in (`STRATA_FATTN=1`) until two cards beside
-the one below showed the same gain ([issue 107](https://github.com/VecSzn/PolyStrata/issues/107) and the measurement at
+the one below showed the same gain ([issue 107](https://github.com/simplexai-labs/PolyStrata/issues/107) and the measurement at
 the end of the next section).
 
 **Measured** on an RTX 3070 8 GB (PCIe 3.0 x16; Ryzen 5 2600X, 32 GB DDR4-3200; Cyber-Tiel-Coder 35B-A3B
@@ -1576,7 +1785,7 @@ the median of two runs:
 
 Every run at 32K and 100K answered the hidden code. With the fixed flags of a regression run the greedy answers of
 both and of neither were the same 128 tokens at 32K and parted at token 85 at 100K. The RTX 4060 Laptop of
-[issue 107](https://github.com/VecSzn/PolyStrata/issues/107) at 118K: 1.62x reading, 1.60x writing.
+[issue 107](https://github.com/simplexai-labs/PolyStrata/issues/107) at 118K: 1.62x reading, 1.60x writing.
 
 ---
 
@@ -1588,7 +1797,7 @@ both and of neither were the same 128 tokens at 32K and parted at token 85 at 10
 | --- | --- |
 | `the NVIDIA driver is too old` | Update the driver, restart, run setup again. |
 | Python or the build tools could not be installed | Install what it names (links are printed), then run it again. Everything already done is kept. |
-| `port 8080 is already in use` | Strata is already running, or another program uses the port: `strata launch --port 8081` (source checkout: `START-HERE.bat --port 8081`). |
+| `port 8080 is already in use` | PolyStrata is already running (look for its window), or another program uses the port: `START-HERE.bat --port 8081`. |
 | `cudaHostRegister ... out of memory` in the log | Normal on Windows: the engine pins the experts in per-layer slices instead. A problem only if the load then fails. |
 | `ExpertCache: cudaMalloc(...) failed: out of memory` although VRAM is free | Windows' page file is off or tiny. Every allocation on the card is also charged to Windows' commit (RAM + page file). Set a fixed page file size, the same initial and maximum (for example 65536 MB), and restart. The engine retries with a smaller cache, and setup warns about a page file under 4 GB. |
 | The first start takes minutes, or the PC freezes for a few minutes | The engine is reading 34-55 GB into RAM, pinning part of it and sizing the expert cache. Wait. The second start is faster while the files are in the OS cache. Still frozen after 10 minutes: restart, close other programs, or pick a smaller size. |
@@ -1597,7 +1806,7 @@ both and of neither were the same 128 tokens at 32K and parted at token 85 at 10
 | `prompt ... exceeds the context` | The request is longer than the context you chose: run setup again with a bigger `--context`. |
 | Slower than the tables | A monitor plugged into the GPU and other GPU programs take VRAM from the expert cache. RAM below its rated speed (enable EXPO or XMP in the BIOS) slows the CPU half. |
 | `this server was started without the vision encoder` | The model was set up for text only: run setup again with `--vision gpu` or `--vision cpu`. |
-| Setup puts the model on an old drive after you moved or reinstalled Strata | Setup remembers the data folder in its settings file (`%APPDATA%\Strata\settings.json` on Windows, `~/.config/strata/settings.json` on Linux; the `data_dir` entry). Choose another place with `--data-dir DIR` (model files, packs, MTP layer) or `--models-dir DIR` (the GGUF files only), or delete the `data_dir` line. `--gguf-dir DIR` uses GGUF files you already have without copying. |
+| Setup puts the model on an old drive after you moved or reinstalled PolyStrata | Setup remembers the data folder in its settings file (`%APPDATA%\PolyStrata\settings.json` on Windows, `~/.config/strata/settings.json` on Linux; the `data_dir` entry). Choose another place with `--data-dir DIR` (model files, packs, MTP layer) or `--models-dir DIR` (the GGUF files only), or delete the `data_dir` line. `--gguf-dir DIR` uses GGUF files you already have without copying. |
 | A picture is refused or `cannot read the image` | The file is not a picture Pillow can open (JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF work). |
 | Pictures are slow (3-30 s) | The encoder runs on the CPU, the default under 24 GB of graphics memory. Run setup again with `--vision gpu` (needs ~1.4 GB of VRAM, taken from the expert cache). |
 | Output much slower than the tables, only with a large `--context`, and the start shows a small `... MiB of VRAM free with everything loaded` | The expert cache does not fit the card at that context. Use `--expert-cache auto`, a smaller number, or a larger `--vram-reserve-mib`. See [The expert cache size is a budget](#the-expert-cache-size-is-a-budget). |
@@ -1605,8 +1814,7 @@ both and of neither were the same 128 tokens at 32K and parted at token 85 at 10
 | `no progress for 60 s ... reading the prompt` on Linux with `threads waiting on the disk (state D)` in the stall report | The engine waits for the drive: the n-gram table is read at random (`--ple-io direct`), which a rotational disk cannot keep up with. `--ple-io ram` (needs RAM for the table) or the model on an SSD fixes it. Setup adds `--ple-io ram` itself on a rotational disk when the RAM holds the table. |
 | `the engine said nothing for ... s during the request` | The engine and the server lost step. The server ends the engine after `engine_silence_s` (300 by default), the request ends with an error and the next request starts the engine again. If it repeats, add the end of the engine log to issue #481. |
 | `the engine said nothing for ... s and used no CPU or disk in that time (frozen ...)` | A quicker version of the check above for an engine that stopped, not slowed: after 90 s the server ends it. `STRATA_ENGINE_STALL_S=180` sets the time, `0` turns it off (needs `psutil`, which setup installs). |
-| The desktop app or the Terminal could not find an engine, or a Mac says an app is "damaged" | [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-desktop-app-and-the-terminal). |
-| Anything else | The engine log is `strata-<model>.log` in this folder. In the app: Settings, Engine, Diagnostics, View logs, Save logs. In the Terminal: `strata doctor`. |
+| Anything else | The engine log is `strata-<model>.log` in the `terminal` folder. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) has the rest. |
 
 ---
 
@@ -1636,12 +1844,12 @@ The full story, with measurements, bottlenecks and what comes next: **[docs/pape
 
 ## Credits and licenses
 
-Strata itself: [MIT](../LICENSE). The model files are not part of it; their licenses apply to them.
+PolyStrata itself: [MIT](../LICENSE). The model files are not part of it; their licenses apply to them.
 
 - Model: [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) by the Qwen team; quantizations:
   [ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF). The Coder:
   [ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF)
-  (Apache-2.0 per its card); its support in Strata came from @pjgmobile's PR #54. Swift 1.5:
+  (Apache-2.0 per its card); its support in PolyStrata came from @pjgmobile's PR #54. Swift 1.5:
   [ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF](https://huggingface.co/ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF) by UkisAI.
   Their licenses apply to the weights.
 - [llama.cpp / ggml](https://github.com/ggml-org/llama.cpp) (MIT): the i-quant formats, the GPU dot products and dequantizers
@@ -1650,13 +1858,13 @@ Strata itself: [MIT](../LICENSE). The model files are not part of it; their lice
   [HyperQwen](https://github.com/syv-ai/HyperQwen); references in the paper.
 - The DFlash2 drafter's Q4_0 selector (174 MiB less graphics memory, same drafts and same text) is nazeshinjite's idea:
   [nazeshinjite/Qwen3.8-Flash-Next-DFlash2-GGUF](https://huggingface.co/nazeshinjite/Qwen3.8-Flash-Next-DFlash2-GGUF) (Apache-2.0) stores the drafter's
-  two selector tables as Q4_0; Strata converts the checked pack on your computer (`terminal/tools/dflash2_pack.py --convert-selector`) and checks the bytes
+  two selector tables as Q4_0; PolyStrata converts the checked pack on your computer (`terminal/tools/dflash2_pack.py --convert-selector`) and checks the bytes
   against the same pin.
-- Strata's tuned DFlash2 drafter (`data/dflash2-tuned/`, Apache-2.0, **modified by Strata**): a fine-tuned copy of the weights of [incoai/Qwen3.8-Flash-Next-DFlash2](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2) (revision a22a1744, Apache-2.0, Inco AI); the original notices are kept, the licence text and a notice of the change are copied next to the file when it is fetched.
+- PolyStrata's tuned DFlash2 drafter (`data/dflash2-tuned/`, Apache-2.0, **modified by PolyStrata**): a fine-tuned copy of the weights of [incoai/Qwen3.8-Flash-Next-DFlash2](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2) (revision a22a1744, Apache-2.0, Inco AI); the original notices are kept, the licence text and a notice of the change are copied next to the file when it is fetched.
 - The web app's font: [Outfit](https://github.com/Outfitio/Outfit-Fonts) (SIL Open Font License 1.1, see `terminal/serve/web/fonts/OFL.txt`). Its
   Monitor tab started from @code-martin's dashboard idea (PR #22).
-  Math is drawn by [KaTeX](https://katex.org) (MIT, vendored in `terminal/serve/web/vendor/katex`). The chat page's wide-window layout, svg/html preview, math, Load/Unload, saved
-  chats, edit and rewind came from PRs #3176 (@mnott), #1628 (@thoives), #2972 and #2974 (@CC-David-CC), #3550 (@sakuumomo), #1787 (@Scotty-Hudson) and
+  The chat page it used to have got its wide-window layout, svg/html preview, math, Load/Unload, saved
+  chats, edit and rewind from PRs #3176 (@mnott), #1628 (@thoives), #2972 and #2974 (@CC-David-CC), #3550 (@sakuumomo), #1787 (@Scotty-Hudson) and
   #2615 (@uppet), and the rewind choice and sending while answering from issues #3823 and #4004 (@xvcezrqpbxtpzblrt).
 - The experimental speed projection's vector (`data/experimental-speed-projection/`): Qwen Community License 1.0, made from the model's
   activations (see its README).
@@ -1687,6 +1895,7 @@ described in the sections above. Raw data is in [`docs/bench-results/`](bench-re
 | 0.1.40 | 4060 Ti + 5080 layer split, i9-14900KF | `--host-core last`: a decode that swung ±6% became steady, 8% faster on average |
 | 0.1.41 | Core i7-13700K (8 P + 8 E), RTX 5090, 64 GB, Windows 11, Swift 1.5 IQ3_XXS, 128K | `--pool-affinity measure`: `all` (15 workers) 6.7 ms per verify window in the CPU pool, 148 tok/s; `p-cores` (7 workers) 2.2 ms, 188-191 tok/s. Over four starts of one day `all` read 14.8, 21.9 and 25.3 ms against 6.1 to 6.2 for `p-cores`, and once `all` won |
 | 0.1.45 | Ryzen 5 5600X etc. | `STRATA_CPU_IQ_ALL_EXACT1`: per expert, one thread, IQ3_S -32% on Threadripper PRO 3975WX, -11% on Ryzen 5 5600X; Core Ultra 7 265 IQ3_S -60%. End to end: Xeon E5-2643 v3 + RTX A4000 CPU part -5% (decode +0.5%, +2.5% on story and code), Core Ultra 7 265 + RTX 3060 +0.4%, Threadripper + R9700 +0.4% |
+| 0.1.64 | RTX 3090 24 GB at PCIe 4.0 x8, Ryzen 9 5950X (16 cores, two 32 MiB L3), 96 GB DDR4, Linux; Flash-Next Huihui abliterated v2 UD-Q4_K_XL, 262K context, `--spec 4`, int8 KV; a fresh engine per run, interleaved | `STRATA_L3_PF=1` (top 4) against the same build without it (`STRATA_POOL_DEP` on, the default). 8 greedy chat prompts x 600 tokens, 3 rounds: 66.76 / 67.98 / 67.37 -> 70.54 / 71.58 / 71.79 tok/s (+5.8%). A recorded 34-turn agent session (prompts of 142K to 174K tokens sent as token ids, each turn capped at its recorded length), 3 rounds, total decode speed: 63.03 / 62.10 / 60.56 -> 65.63 / 66.81 / 64.31 tok/s (+6.0%); mean of per-turn speed 60.16 / 59.03 / 57.58 -> 62.52 / 63.39 / 61.83 (+6.2%). On 0.1.61, one run each, per-turn mean: top 2 61.14, top 3 61.04, top 4 61.16 to 63.40, top 6 61.60, top 8 61.29, top 2 per token row 62.12; static rows alone 65.17 / 60.66 / 64.30 tok/s on the chat prompts against 64.71 / 64.65 / 64.64 without. CPU time per missed expert 74 -> 60 us. The 200 tokens of a greedy one-shot run (`--adapt-every 100000 --pcie-frac 0`) were the same with it off, on, and on the build before it, and every window with the same position and drafts had the same hash. |
 
 ### Images
 
@@ -1799,6 +2008,7 @@ with `--batch 2` at 262,144 context saw 538 MiB at the free line become 395 MiB 
 | 0.1.38 | RTX 4070 Ti 12 GB, Ryzen 9 5900X, 64 GB, NVMe ext4, IQ3_XXS, 63,025-token conversation | Session file 1.20 GB, save 0.65 s, restore 1.05 s in a new engine, next 32-token turn 1.14 s against 1.00 s without a restart; the cold first turn takes 25.5 s |
 | not stated | 2x RTX 3080 20 GB, UD-Q4_K_XL, 90 GiB container, resident RAM mode, 2 slots, 308 requests | `--memory-limit-mib 101376`: 135 parks, 0 skips. With 78000 the container sat above the cap and all 8 parking attempts were skipped while requests were served normally (median of 6 decodes 79.6 tok/s) |
 | not stated | 4-GPU split | A 9,276-token conversation restored in 51 ms and decoded exactly the tokens it does when the conversation never left (`terminal/tools/parking_test.py`) |
+| 0.1.57, a fork build | 2x Tesla P100 16 GB (sm_60, layer split 24, 150 W each), 2x Xeon E5-2696 v3, 125 GiB RAM, a Q4_K_XL / IQ4_NL pack at 262K | Eight agents with different system prompts (9.8K to 15.6K tokens each) taking turns, 18 requests: with the defaults (4 parked conversations, 8192 MiB, 6 checkpoints) 196,234 tokens read in 792 s, 19 evictions, a returning agent read its whole prompt (50 to 52 s); with `--conversation-cache-slots 16 --conversation-cache-mib 16384 --prompt-cache 12` 105,080 read in 454 s, no eviction, a return read its new turn (13 to 15 s), the cache held at most 14.5 GiB. One coding agent of 36 turns alone: 645 s against 648 s. One run each |
 | not stated | 2x CMP 50HX layer split, IQ3_XXS, pi coding agent | `--prompt-cache-spread`: a 210,528-token prompt that matched the session for 204,349 tokens resumed at 9,525 and read 201,003 again (100 s); with the flag, an 82,593-token conversation with a turn ~6 steps back rewritten resumed at 73,610 tokens (10.2 s against 40.0 s) |
 | not stated | RTX 5070 Ti Laptop, Swift 1.5 IQ3_XXS, a new opencode session in a second folder | `env_to_user`: first request 14,073 tokens with 13,693 from the cache, 1.1 s, against 14,753 read, 11.9 s |
 | 0.1.40.2 | Tesla P100 | A question after a long document re-reads up to 16K tokens (55 s at 262K) without `strata_prefix` |
@@ -1885,10 +2095,11 @@ Also from PR #3779, measured by its author on the same CMP 170HX; none of the fi
 
 ## strata-poly: chunked GDN prefill
 
-`STRATA_GDN_MMA=1` requests the shared CUDA tensor-core GDN kernel for eligible reads in the Qwen35 backend.
-Unset or `0` keeps the stock recurrence. The request is captured at engine initialization; restart to change
-it. The server's existing model `env` map accepts the same setting, and an explicit `"0"` overrides an
-inherited `1`. There is no new API parameter or installer default.
+The Qwen35 backend reads eligible prompts with the shared CUDA tensor-core GDN kernel. It is on by default where
+the card and the shape allow it (`engine/src/poly/gdn_mma_control.hpp`); `STRATA_GDN_MMA=0` keeps the stock
+recurrence. The setting is read once when the engine starts; restart to change it. The model's `env` in its run
+config takes the same setting, and an explicit `"0"` there overrides a `1` in the server's environment. Setup
+writes no value and there is no API parameter.
 
 The capability decision is logged once per engine, including fallback on unsupported shapes, devices or
 backends. Eligible calls have 128 values per head, 16 key heads, 16/32/48/64 value heads and at least 64
@@ -1899,11 +2110,16 @@ The shared `strata_gdn_mma` library exposes prepared inputs through `include/str
 in `strata::kernels`. Qwen35 (`qwen35moe`) is currently the only integrated caller; other compatible models
 can add thin adapters using the same kernel and capability checks. The original `strata` engine is unchanged.
 
-Supported CUDA targets are SM 86/89/120/121, subject to sufficient shared memory; SM100 is not enabled.
-Runtime measurements used SM89. CUDA 13.3 compilation was checked for the SM120/121 kernel and SM120
-adapter, but Blackwell runtime testing is still needed. HIP and SYCL were not built here; the CUDA library
-is excluded on those backends. This experimental opt-in changes floating-point accumulation and can change
-outputs. Prefill gains do not guarantee faster generation; some measured long-response TG runs regressed.
+Every CUDA build of strata-poly has the kernel. It runs on compute capability 8.6, 8.9, 12.0 and 12.1, subject to
+sufficient shared memory (`gdn_mma_policy.hpp`); SM80, SM90 and SM100 are not enabled. An engine built with
+`-DSTRATA_EXPERIMENTAL_SM60=ON`, which setup does for a card older than sm_75, also has a Volta (7.0) arm with
+m8n8k4 products, so a V100 takes this path too; `STRATA_GDN_MMA=0` turns it off there as well. HIP and SYCL
+builds leave the kernel out. The first runtime measurements used SM89; `poly_gdn_mma_test` passes on an RTX PRO
+6000 (12.0). It changes floating-point accumulation and can change outputs: with Qwen3.6 UD-Q3_K_M on 20 prompts
+of 256 to 4,096 tokens, the next-token KL against the stock recurrence was median 0.00014 and mean 0.0019, with
+the top token different on 1 of 20. A 4,833-token prompt with every expert in VRAM
+read at 7,353 and 6,753 tokens/s with it and 6,038 and 6,617 without (two runs each, on a card shared with other
+jobs). Prefill gains do not guarantee faster generation; some measured long-response TG runs regressed.
 
 ## strata-poly: streaming CPU copies for expert staging
 

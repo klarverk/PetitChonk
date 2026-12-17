@@ -85,6 +85,35 @@ class Choices(unittest.TestCase):
         ns.image_quant, ns.image_backend = None, "cpu"
         self.assertEqual(quiet(setup.image_backend_choice, ns, {"vram_gb": 24.0}, False)[:2], ("cpu", "Q4_K_M"))
 
+    def test_windows_hip_fails_fast(self):
+        """#537: --backend hip / --image-backend hip on Windows fails before downloading ROCm wheels or sd.cpp."""
+        import importlib.util
+        ns = argparse.Namespace(image_backend="hip", image_quant=None)
+        with mock.patch.object(setup, "WIN", True):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                setup.image_backend_choice(ns, {"vram_gb": 8.0, "vendor": "amd", "arch": "gfx1102"}, True)
+            self.assertIn("Linux only", out.getvalue())
+            self.assertIn("vulkan", out.getvalue())
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(setup, "IMAGE_ENGINE", Path(d)), \
+                    mock.patch.object(setup, "get_sd_cpp") as gs, mock.patch.object(setup, "rocm_root") as rr:
+                with self.assertRaises(SystemExit):
+                    quiet(setup.build_image_engine, "hip", {"arch": "gfx1102"})
+                gs.assert_not_called()
+                rr.assert_not_called()
+            spec = importlib.util.spec_from_file_location(
+                "strata_image_install_test", ROOT / "tools" / "image" / "install.py")
+            install_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(install_mod)
+            with mock.patch.object(setup, "build_image_engine") as bi, mock.patch.object(setup, "rocm_root") as rr:
+                with self.assertRaises(SystemExit):
+                    quiet(install_mod.main, ["--backend", "hip", "--arch", "gfx1102", "--build-only", "--yes"])
+                bi.assert_not_called()
+                rr.assert_not_called()
+        with mock.patch.object(setup, "WIN", False):
+            self.assertEqual(quiet(setup.image_backend_choice, ns, {"vram_gb": 8.0, "vendor": "amd", "arch": "gfx1102"},
+                                   True)[:2], ("hip", "Q4_K_M"))
+
 
 class Build(unittest.TestCase):
     def test_cmake_defs(self):
@@ -199,7 +228,7 @@ class Native(unittest.TestCase):
 
 
 class Noise(unittest.TestCase):
-    """OWN-5 step 1: Strata's noise generator for sd-cli (tools/image/sdcpp_noise): off by default; nobody compiles
+    """OWN-5 step 1: PolyStrata's noise generator for sd-cli (tools/image/sdcpp_noise): off by default; nobody compiles
     again unasked."""
 
     def test_stamp_without_the_switch_is_what_it_was(self):
@@ -288,7 +317,7 @@ class Noise(unittest.TestCase):
 
 
 class VaeDecoder(unittest.TestCase):
-    """OWN-5 step 2: Strata's VAE decoder for sd-cli (tools/image/sdcpp_vae, CUDA / HIP builds): off by default; nobody
+    """OWN-5 step 2: PolyStrata's VAE decoder for sd-cli (tools/image/sdcpp_vae, CUDA / HIP builds): off by default; nobody
     compiles again unasked; another backend never gets it."""
 
     def test_stamp_without_the_switch_is_what_it_was(self):
@@ -337,7 +366,7 @@ class VaeDecoder(unittest.TestCase):
 
     def test_flags(self):
         self.assertRegex((ROOT / "setup.py").read_text(encoding="utf-8"), re.escape('ap.add_argument("--image-vae"'))
-        self.assertIn('warn(f"Strata\'s own picture decoder runs with CUDA or ROCm only; image generation on {backend} keeps "\n'
+        self.assertIn('warn(f"PolyStrata\'s own picture decoder runs with CUDA or ROCm only; image generation on {backend} keeps "\n'
                       '             "stable-diffusion.cpp\'s decoder")',
                       (ROOT / "setup.py").read_text(encoding="utf-8"))     # the owner's wording of 11-11
         self.assertRegex((ROOT / "tools" / "image" / "install.py").read_text(encoding="utf-8"),

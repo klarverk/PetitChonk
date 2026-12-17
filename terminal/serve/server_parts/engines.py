@@ -18,6 +18,7 @@ from typing import Iterator, Protocol
 from strata_control import engine_component
 from strata_control import reader_room
 from strata_control import gpu_roles
+from strata_control.childenv import windows_no_window_kwargs
 
 from serve.server_parts.base import ENGINE_SILENCE_S
 
@@ -179,7 +180,9 @@ ENGINE_REQUEST = re.compile(
     # "+ 12288 of 98179 read": a request cancelled while its prompt was read (#471)
     r"prompt (?P<prompt>\d+) tokens = (?P<reused>\d+) reused \+ \d+(?: of \d+)? read in (?P<read>[\d.]+) ms "
     r"\((?P<pp>[\d.]+) tok/s\), "
-    r"(?P<gen>\d+) generated in (?P<gen_ms>[\d.]+) ms \((?P<tg>[\d.]+) tok/s\)")
+    r"(?P<gen>\d+) generated in (?P<gen_ms>[\d.]+) ms \((?P<tg>[\d.]+) tok/s\)"
+    # echo_requests reads these two (#90); strata-poly writes them only when the request had drafts
+    r"(?:, drafts accepted (?P<drafts_accepted>\d+) of (?P<drafts_offered>\d+))?")
 
 
 _echoing: set[str] = set()      # the logs echo_requests already follows (restart() runs StrataEngine.__init__ again)
@@ -192,6 +195,40 @@ DRAFT_HEAD_HINT = ("a smaller draft vocabulary needs less VRAM: --draft-vocab cy
                    "script) or --draft-vocab en (English and code, ~215 MiB less than the default). Start once with "
                    "it - START-HERE.bat --draft-vocab en (Windows) or ./setup.sh --draft-vocab en - and the model "
                    "keeps it; or a smaller --context in setup.")
+
+
+COMMIT_FAIL_HINT = ("Windows could promise only {left:.1f} GiB more memory (RAM + page file) while this start plans {planned:.1f} GiB "
+                    "and keeps {floor:.1f} GiB free, so the engine may have run out of memory it can be given while RAM was still "
+                    "free. A bigger page file helps: set it to \"System managed\" (System > About > Advanced system settings > "
+                    "Performance > Advanced > Virtual memory), or start with a smaller context.")
+
+
+def commit_failure_hint(text: str) -> str:
+    """#5133 / #3725: a start that ended after the engine's own Windows commit-limit warning (#1607: "N GiB of it is left, but this
+    run plans M GiB") is told the page file is the thing to change; "" when the start's log has no such warning."""
+    from serve import commit_limit
+    warned = commit_limit.commit_warning(text)
+    if not warned:
+        return ""
+    return ". memory: " + COMMIT_FAIL_HINT.format(left=warned["left_gib"], planned=warned["planned_gib"], floor=warned["floor_gib"])
+
+
+def cli_option_failure_hint(text: str) -> str:
+    """#560: surface an invalid or unknown CLI flag from this start's full log, even if an engine printed a long
+    --help usage block after the error line and pushed it out of start_log_tail()."""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if ("unknown option" in low
+                or "unrecognized option" in low
+                or "unrecognized argument" in low
+                or (low.startswith(("strata-poly:", "strata:"))
+                    and ("needs a value" in low or "unknown format" in low))):
+            return (f'. option: {line}. Check the "args" list in your model config '
+                    "(run the engine with --help to list supported flags)")
+    return ""
 
 
 def start_failure_hint(log: str | None, offset: int) -> str:
@@ -207,7 +244,7 @@ def start_failure_hint(log: str | None, offset: int) -> str:
     except (OSError, ValueError):
         return ""
     if DRAFT_HEAD_FAIL not in text:
-        return ""
+        return commit_failure_hint(text) or cli_option_failure_hint(text)
     said = [x.strip()[len("strata mtp: "):] for x in text.splitlines()
             if x.strip().startswith("strata mtp: ") and ("draft head over" in x or "hint:" in x)]
     return ". mtp: " + DRAFT_HEAD_FAIL + ". " + (" ".join(said) if said else "Hint: " + DRAFT_HEAD_HINT)
@@ -324,7 +361,7 @@ def start_exit_note(rc: int | None, exe=None) -> str:
             note += f" ({', '.join(m.upper() for m in missing)} missing; {isa})"
         elif isa:
             note += f"; the CPU reports AVX, AVX2, FMA and F16C ({isa}), so this is a bug in the engine"
-        note += ".  Please report it with the CPU model (github.com/Niko1221/Strata/issues)."
+        note += ".  Please report it with the CPU model (github.com/simplexai-labs/PolyStrata/issues)."
     return note
 
 
@@ -411,6 +448,58 @@ FATAL_PREFIXES = ("ERR verify: timed out at layer ", "ERR verify batch: timed ou
                   "ERR verify: an earlier window never finished", "ERR verify batch: an earlier window never finished",
                   "ERR verify: the GPU stopped waiting")
 
+# Unrecoverable sticky GPU error phrases from older/unpatched engines (e.g. strata-poly before #4350 parity):
+# the process prints a plain `ERR ...` and stays alive with a poisoned GPU context.
+FATAL_GPU_ERR_SUBSTRINGS = (
+    "command buffer failed",
+    "sycl kernel or command failed",
+    "illegal memory access",
+    "illegal address",
+    "unspecified launch failure",
+    "launch failure",
+    "hardware exception",
+    "illegal instruction",
+    "misaligned address",
+    "uncorrectable ecc",
+    "launch timed out",
+    "device-side assert",
+    "device lost",
+    "context is destroyed",
+)
+
+# Host file I/O, SHM, and request-validation prefixes that must never be misclassified as fatal GPU faults
+# even when a file path or argument contains words like "device lost".
+NON_GPU_ERR_PREFIXES = (
+    "cannot open ",
+    "cannot write ",
+    "cannot read ",
+    "cannot create ",
+    "cannot rename ",
+    "cannot stat ",
+    "cannot remove ",
+    "bad shm ",
+    "the file cannot ",
+    "the prompt ",
+    "prompt ",
+    "expected: ",
+    "bad request",
+    "unsupported model:",
+)
+
+
+def is_fatal_gpu_error_line(line: str) -> bool:
+    """True for plain `ERR ...` lines reporting a sticky fatal GPU context fault (canonical `ERR fatal GPU error:`
+    lines return False so they stay on the `#4350` `_raise_if_fatal_gpu` path)."""
+    if not line.startswith("ERR "):
+        return False
+    text = line[4:].strip()
+    if text.startswith("fatal GPU error"):
+        return False
+    low = text.lower()
+    if low.startswith(NON_GPU_ERR_PREFIXES):
+        return False
+    return any(tok in low for tok in FATAL_GPU_ERR_SUBSTRINGS)
+
 
 def parse_engine_stage_line(line: str) -> list[dict] | None:
     """Accept only the engine's final, contiguous stage plan (inclusive layer ends)."""
@@ -453,6 +542,29 @@ def read_engine_stage_log(path: str | None, start: int, limit: int = 2 << 20) ->
         if stages is not None:
             return stages
     return []
+
+
+def helper_gpus(cfg: dict, env: dict | None) -> list[tuple[int, str]]:
+    """The cards the engine uses beside the ones the config's "gpu" names - helper expert caches
+    (--expert-cache-device1..3, CUDA1..3) and a peer tier (--peer-device N) - as (nvidia-smi number, role). The engine
+    names them by CUDA ordinal; CUDA_VISIBLE_DEVICES with CUDA_DEVICE_ORDER=PCI_BUS_ID maps an ordinal to its card.
+    Empty when that list is missing or ambiguous: the Monitor then shows the configured cards only, as before."""
+    order = visible_device_order(env, cfg.get("backend"))
+    if len(order) < 2:
+        return []
+    args = [str(a) for a in (cfg.get("args") or [])]
+    found: list[tuple[int, str]] = []
+    for i, a in enumerate(args[:-1]):
+        value = args[i + 1]
+        ordinal, role = None, None
+        m = re.fullmatch(r"--expert-cache-device([123])", a)
+        if m and (value == "auto" or (value.isdigit() and int(value) > 0)):
+            ordinal, role = int(m.group(1)), "helper cache"
+        elif a == "--peer-device" and value.isdigit() and int(value) > 0:
+            ordinal, role = int(value), "peer tier"
+        if ordinal is not None and ordinal < len(order) and all(order[ordinal] != g for g, _ in found):
+            found.append((order[ordinal], role))
+    return found
 
 
 def visible_device_order(env: dict | None, backend: str | None) -> list[int]:
@@ -548,6 +660,8 @@ def vision_log_size(log=None) -> int:
     """How long the encoder's stderr file is now (0 when there is none): a start reads only what it wrote after this."""
     try:
         name = getattr(log, "name", None)
+        if not isinstance(name, (str, bytes, os.PathLike)):  # #6467: never pass an int fd from os.fdopen()
+            return 0
         return os.path.getsize(name) if name else 0
     except (OSError, TypeError):
         return 0
@@ -558,7 +672,7 @@ def vision_log_tail(log=None, limit: int = 16384, since: int = 0) -> str:
     is none or it cannot be read), but nothing from before `since` (the file's size when this start began: a log that several starts share)."""
     try:
         name = getattr(log, "name", None)
-        if name:
+        if isinstance(name, (str, bytes, os.PathLike)) and name:  # #6467: open(int) would wrap and close the log fd
             with open(name, "rb") as f:
                 f.seek(0, 2)
                 f.seek(max(since, f.tell() - limit))
@@ -621,6 +735,8 @@ def vision_start_error(line: str, log=None, code: int | None = None, waited: flo
     shown = [x for x in lines[-3:] if x != text]
     if shown:
         extra.append("last lines of its log: " + " | ".join(x[:200] for x in shown))
+        if isinstance(getattr(log, "name", None), str):       # (PolyStrata, issue 162: where the rest of it is)
+            extra.append("the log is " + log.name)
     if extra:
         msg += " (" + "; ".join(extra) + ")"
     return msg
@@ -760,6 +876,7 @@ def own_path_context_warning(cfg: dict, args: list, vram_mib: float | None) -> s
 
 
 PARALLEL_MAX = 8      # without a layer split the engine's batch window holds at most 8 rows (kVerifyNarrowT); --batch-mtp waves more through it
+POLY_PARALLEL_MAX = 16   # strata-poly writes up to 16 answers together (--batch 0..16)
 
 
 SPLIT_MAX_LANES = 8   # the all-cards split engine runs 1..8 lanes (strata_control/split_engine.py MAX_LANES)
@@ -795,6 +912,12 @@ def parallel_args(cfg: dict, args: list[str]) -> list[str]:
         return []
     # (on a layer split the pipelined groups each hold up to 8 slots - 16 in a HIP engine with wide windows - so more than 8 is
     # not a limit there: the engine says how many slots it runs, INFO batch_slots)
+    if Path(str(cfg.get("exe") or "")).stem.lower() in ("strata-poly", "strata-glm"):   # serve.server.poly_engine()
+        if n > POLY_PARALLEL_MAX:
+            print(f'[strata] "parallel": {n} - strata-poly writes at most {POLY_PARALLEL_MAX} answers together; it will '
+                  f"use {POLY_PARALLEL_MAX}", flush=True)
+            n = POLY_PARALLEL_MAX
+        return ["--batch", str(n)]
     if (n > PARALLEL_MAX and "--batch-mtp" not in args and os.environ.get("STRATA_BATCH_MTP", "0") in ("", "0")
             and not layer_split_of(cfg)):
         print(f'[strata] "parallel": {n} - the engine runs at most {PARALLEL_MAX} requests together; it will use '
@@ -897,8 +1020,8 @@ def engine_has_text(exe: str, needle: bytes) -> bool | None:
 
 
 def draft_costs_dir() -> Path:
-    """Where the learned draft cost tables live: beside the saved tunings (strata_control/presets.py), in the user's Strata settings folder
-    (%APPDATA%\\Strata\\draft-costs, ~/.config/strata/draft-costs), which the Windows uninstaller's "remove my data" deletes with them.
+    """Where the learned draft cost tables live: beside the saved tunings (strata_control/presets.py), in the user's PolyStrata settings folder
+    (%APPDATA%\\PolyStrata\\draft-costs, ~/.config/polystrata/draft-costs), which the Windows uninstaller's "remove my data" deletes with them.
     STRATA_DRAFT_COSTS_DIR: another folder (tests and test jobs, which never write into a real settings folder)."""
     explicit = os.environ.get("STRATA_DRAFT_COSTS_DIR")
     if explicit:
@@ -928,7 +1051,8 @@ def gpu_speed_scores(indices: list[int]) -> dict[int, float] | None:
         env = dict(os.environ)
         env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
         env.pop("CUDA_VISIBLE_DEVICES", None)
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=30, env=env)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=30, env=env,
+                           **windows_no_window_kwargs())
         got = {}
         for line in r.stdout.splitlines():
             i, sm, khz = (int(x) for x in line.split())
@@ -994,7 +1118,7 @@ def hip_no_card_message(devices: list[dict]) -> str:
     """The plain line when the engine has code for none of the computer's cards."""
     cards = ", ".join(f"{d['name'] or 'graphics card'} ({d['arch'] or 'unknown'}{', integrated' if d['integrated'] else ''})" for d in devices)
     built = next((m.group(1) for d in devices for m in [re.search(r"compiled for \(([^)]*)\)", d["cannot_run"] or "")] if m), "")
-    text = f"[strata] none of this computer's graphics cards has code in this Strata engine{f' (it is built for {built})' if built else ''}. Cards found: {cards}."
+    text = f"[strata] none of this computer's graphics cards has code in this PolyStrata engine{f' (it is built for {built})' if built else ''}. Cards found: {cards}."
     note = engine_component.no_package_note([d["arch"] for d in devices])
     return text + (f" {note}" if note else "")
 
@@ -1102,7 +1226,7 @@ def engine_arch_note(cfg: dict, cards: dict[int, int] | None = None, built: dict
             return None
         if cards is None:
             r = subprocess.run(["nvidia-smi", "--query-gpu=index,compute_cap", "--format=csv,noheader"], capture_output=True, stdin=subprocess.DEVNULL, text=True,
-                               errors="replace", timeout=10)
+                               errors="replace", timeout=10, **windows_no_window_kwargs())
             cards = {int(i): int(round(float(c) * 10)) for i, c in (ln.split(",") for ln in (r.stdout or "").strip().splitlines())}
         used = gpu_list(cfg) or sorted(cards)
         miss = sorted({cards[i] for i in used if i in cards and cards[i] not in archs and not (built.get("ptx") and cards[i] > max(archs))})

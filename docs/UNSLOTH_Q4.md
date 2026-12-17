@@ -1,6 +1,6 @@
 # Unsloth UD-Q4_K_XL
 
-This page is for people who want to run Unsloth's 4-bit Qwen3.8-Flash-Next file (UD-Q4_K_XL) with Strata, and for
+This page is for people who want to run Unsloth's 4-bit Qwen3.8-Flash-Next file (UD-Q4_K_XL) with PolyStrata, and for
 people who pack it by hand. It also covers UD-IQ4_XS and plain Q4_0 files. For UD-Q5_K_XL, UD-Q6_K_XL and Q8_0, see
 [UNSLOTH_Q6.md](UNSLOTH_Q6.md). Quality, speed and images across the Unsloth sizes are in [QUANTS.md](QUANTS.md).
 
@@ -15,10 +15,10 @@ The target is Unsloth's 4-bit quantization of the same model the other packs use
 
 ## Quick start
 
-Run `strata launch` and choose **Qwen3.8-Flash-Next (Unsloth)**, or:
+Choose **Qwen3.8-Flash-Next (Unsloth)** in setup, or:
 
 ```sh
-strata launch --family unsloth --model UD-Q4_K_XL
+START-HERE.bat --setup --family unsloth --model UD-Q4_K_XL        # Linux: ./setup.sh --setup ...
 ```
 
 ## What setup does
@@ -27,16 +27,27 @@ strata launch --family unsloth --model UD-Q4_K_XL
   PC with less RAM, or on a unified-memory APU, setup keeps a RAM budget: the hottest experts in RAM, the rest read
   from the GGUF on the SSD. It fits when its files (without the n-gram table) are no bigger than your graphics memory and RAM together; then the menu says "fits", otherwise "may run slower" and setup asks (default no), and
   `--model UD-Q4_K_XL --yes` installs it anyway.
-- **The RAM budget** is the PC's RAM less 24 GB (`--resident-budget-gib 40` on 64 GB), at most all 71 GiB of experts. From
+- **The RAM budget** is the PC's RAM less 17 GB (`--resident-budget-gib 47` on 64 GB; 0.2.16 and earlier: less 24 GB, 40), at most all 71 GiB of experts. From
   a 64K context up, where the KV cache moves to RAM, its size comes out of the budget. `--resident-budget-gib N` at
-  setup sets another one; a bigger one is kept, with a note on what it risks.
+  setup sets another one; a bigger one is kept, with a note on what it risks. The reading is rounded up to the size the PC is sold with where it
+  is within 3% under it (a "64 GB" Windows PC reads 63.1 GiB, Linux 62.5 to 63.7: both give 47; a PC with 60 GB gives 43).
+- **Which mode gets which number (0.2.17).** `--resident-budget-gib` in the run config is the RAM less 17 GB (47 on 64 GB): the Terminal (`strata launch`,
+  `strata serve`, Docker) and the app's "Full performance" run with it. The app's "Leave 20% for my work" runs with the number of the earlier rule, the RAM
+  less 24 GB (40 on 64 GB; 24 on 48 GB, 8 on 32 GB), which setup writes beside it as `"ui_budget_work_gib"`; the app starts the engine with it in that mode, on the started copy only (the saved run config keeps the first number, so a Terminal start of the same file reads it)
+  and "Full performance" starts with the first. The key is left out where the two numbers are the same (a unified-memory GPU keeps 24 in both; 96 GB and up keep every expert in RAM) and when
+  you asked setup for a budget (`--resident-budget-gib N`, or one in the config's `user_args`, or an edit of `args`): yours is used in both modes, as is a `--ram-keep-gib`,
+  `STRATA_RAM_KEEP_GIB` or `STRATA_RESIDENT_HEADROOM_GIB` of yours. A run config of 0.2.16 (setup's 40, no second number) is moved once, at the first
+  command of the new Control after the update: 40 becomes 47 and `"ui_budget_work_gib": 40` is added, so "Leave 20% for my work" keeps 40
+  (32 GB: 8 -> 15 and 8; 48 GB: 24 -> 31 and 24). A number you set, a unified-memory PC and a layer split are not touched; the earlier file is kept as `.bak`.
 - **Download.** The four shards below from the pinned revision `38bb39e`, resumable. Setup checks each one's size and
   SHA-256 against the table below once and remembers it in the file's finish mark. A file with the wrong hash is
   deleted, so the next run downloads it again.
 - **Packing.** `--compat-bf16`, and never an `experts.bin` (`--low-ram` does not apply).
-- **Defaults it writes** into the run config's `env`: `STRATA_ROUTE_TAIL_SKIP=0` where every expert is in RAM, except on
-  Linux AMD gfx12 (R9700, RX 9000), where the engine's own default (the skip on, rank 7) stays: UD-Q4_K_XL decodes 6-16%
-  faster there at an unchanged 61-task suite (`STRATA_ROUTE_TAIL_SKIP=0` turns it off). UD-Q4_K_XL keeps `STRATA_MMQ_KQ`
+- **Defaults it writes** into the run config's `env`: `STRATA_ROUTE_TAIL_SKIP=0` (the tail skip off) in every mode since
+  0.2.17. Before that it wrote it only where every expert is in RAM, and not on Linux AMD gfx12 (R9700, RX 9000), where the
+  engine's own default (the skip on, rank 7) ran: UD-Q4_K_XL decoded 6-16% faster there at an unchanged 61-task suite.
+  `STRATA_ROUTE_TAIL_SKIP=7` turns it on (KL and speed numbers: [DETAILS.md](DETAILS.md#route-tail-skip-strata_route_tail_skip-off-by-default-since-0217)).
+  UD-Q4_K_XL keeps `STRATA_MMQ_KQ`
   opt-in in the config (the Linux gfx12 engine takes it by itself since 0.2.10.1). Setup no longer writes `STRATA_HC_Q8`:
   on NVIDIA the engine itself reads the file's own Q8_0 hyper-connection projections (closer to the file and faster) for
   files that carry them as Q8_0, and `STRATA_HC_Q8=0` restores the BF16 read.
@@ -73,7 +84,7 @@ Windows). Hugging Face snapshot symlinks work if you pass the snapshot's file na
 
 ## The pack (by hand)
 
-Build Strata, then from the repository root (the pack tools carry their own gguf-py;
+Build PolyStrata, then from the repository root (the pack tools carry their own gguf-py;
 `STRATA_GGUF_PY` can point to another `gguf-py` folder):
 
 ```sh
@@ -106,8 +117,8 @@ the same file ([Quality](#quality-against-llamacpp-on-the-same-file)).
 
 ## The MTP draft layer
 
-The draft layer is the base model's, the same one the other packs use. If setup installed Strata, you have it (`mtp/rt`
-in `Strata-data`). Otherwise build it as [ORCA.md](ORCA.md#preparation) shows (`terminal/tools/mtp_fetch.py`,
+The draft layer is the base model's, the same one the other packs use. If setup installed PolyStrata, you have it (`mtp/rt`
+in `PolyStrata-data`). Otherwise build it as [ORCA.md](ORCA.md#preparation) shows (`terminal/tools/mtp_fetch.py`,
 `terminal/tools/mtp_pack.py`, `terminal/tools/mtp_rt.py`, then copy `terminal/data/draft_vocab.bin` to `mtp/rt/`).
 
 ## The server
@@ -145,11 +156,30 @@ terminal/.venv/bin/python terminal/serve/server.py --engine strata --config stra
 model's (`terminal/data/expert-profile.bin`). It ranks the same 48 x 512 experts and decides which ones the GPU cache and the RAM
 budget take first.
 
-**Choosing the RAM budget N.** Use your RAM minus 20 to 24 GB (the OS, the engine itself, the 126 MB router copy, and
-room for the OS file cache that serves the rest). On 64 GB that is 40. The engine checks available RAM and, on Windows,
+**Choosing the RAM budget N.** Setup uses your RAM minus 17 GB (the OS, the engine itself, the 126 MB router copy, and
+room for the OS file cache that serves the rest). On 64 GB that is 47 (0.2.16 and earlier: minus 24 GB, 40). The engine checks available RAM and, on Windows,
 available commit capacity. If N exceeds the smaller value minus 4 GiB headroom, it reduces N to that amount minus a
 256 MiB margin and reports which limit applies. Everything above N comes from the SSD for every token, so N is the
 setting that matters most; a bigger budget was faster in every measurement (24 / 32 / 40 GiB).
+
+Under a real 64 GiB memory limit (a cgroup the engine reads; UD-Q4_K_XL, an RTX PRO 4500 Blackwell with an 8,171-slot expert cache,
+48 GiB of experts outside the cache; `phaseA-tests/bw/RESULTS-BW-D.md`):
+
+| setup rule on 64 GB | N | SSD read in a 65K-token prompt | 4K-token prompt | decode, mean of 5 kinds | engine anon+shmem | free of the 64 GiB |
+|---|---|---|---|---|---|---|
+| RAM less 24 (0.2.16) | 40 | 97.7 GB | 3,169 ms | 57.7 tok/s | 47.4 GiB | 16.6 GiB |
+| RAM less 17 | 47 | 37.0 GB | 2,873 ms | 84.2 tok/s | 54.7 GiB | 9.3 GiB |
+| RAM less 12 | 52 | 0.9 GB | 2,138 ms | 83.4 to 88.6 tok/s | 57.4 GiB | 6.6 GiB |
+
+So "Full performance" and the Terminal read 9.3 GiB free of 64 with N 47, and "Leave 20% for my work" 16.6 GiB with N 40 (decode 84.2 and 57.7 tok/s).
+
+A program that took 8 GiB after the engine had started: N 47 and 40 ran on, N 52 was killed by the kernel (the engine reads
+the free RAM at its start and lowers an N that does not fit then, not later). On Windows the engine takes the smaller of
+available RAM and available commit; for `--resident-budget-gib` its headroom is 4 GiB and the margin 256 MiB, so a PC
+with A GiB available at the start runs N at most A - 4.25 (setup writes no `STRATA_RESIDENT_HEADROOM_GIB`): on a 64 GB Windows PC (reads 63.1) with 55 GiB
+available N 47 holds (room 50.75), with 50 GiB available it is 45.75, and N 40 ("Leave 20% for my work") holds from 44.25 GiB available.
+Setup does not count the experts of the card's own cache: the rule is the same for every card, and N above the experts
+outside the cache is not used (47.9 GiB on that card, about 63 GiB on a 12 GB card).
 
 When the driver page-locks the whole budget, the GPU also computes a share of the misses over PCIe, as in the resident
 low-RAM mode. `STRATA_RESIDENT_PIN=0` uses ordinary pageable memory instead, and the CPU then computes every miss. On
@@ -161,14 +191,14 @@ start on 12 GB. `--kv int8` halves the KV cache's VRAM.
 
 ## Quality: against llama.cpp on the same file
 
-> **Measured on:** Strata 0.1.32 era engine against llama.cpp pinned commit `3cf0325` (CPU build, GGUF memory-mapped).
-> Strata ran with RAM budget 40 GiB, the MTP draft layer on, greedy and `--adapt-every 100000`. Hardware is not recorded
+> **Measured on:** PolyStrata 0.1.32 era engine against llama.cpp pinned commit `3cf0325` (CPU build, GGUF memory-mapped).
+> PolyStrata ran with RAM budget 40 GiB, the MTP draft layer on, greedy and `--adapt-every 100000`. Hardware is not recorded
 > on this page.
 
 Both were given the same token sequences, and at every position each wrote its 20 most likely next tokens with their
-log-probabilities. Strata used its verify windows (`STRATA_LOGPOS` with `STRATA_LOGPOS_TOPK=20`), llama.cpp used
+log-probabilities. PolyStrata used its verify windows (`STRATA_LOGPOS` with `STRATA_LOGPOS_TOPK=20`), llama.cpp used
 `llama_get_logits_ith` over one batch. Per position: whether the most likely token is the same (argmax agreement), how
-many of the 5 and 10 most likely tokens both have, the KL divergence (llama.cpp's distribution against Strata's, over
+many of the 5 and 10 most likely tokens both have, the KL divergence (llama.cpp's distribution against PolyStrata's, over
 llama.cpp's top 20 plus one bucket for the rest), and the perplexity of the sequence under each.
 
 | Token set | Positions | Argmax agreement | Top-5 / top-10 overlap | KL | Perplexity PolyStrata / llama.cpp |
@@ -182,12 +212,12 @@ llama.cpp's top 20 plus one bucket for the rest), and the perplexity of the sequ
 For comparison, [eddoursul/Strata](https://github.com/eddoursul/Strata) reported 98.2 to 99.3% (code), 95.6 to 95.8%
 (thinking) and 97.7% (after a 16K prompt) for the same file against llama.cpp on an RTX 3090.
 
-The two differ at near-ties. Where llama.cpp's own gap between its two most likely tokens is 0.2 or more, Strata picks
+The two differ at near-ties. Where llama.cpp's own gap between its two most likely tokens is 0.2 or more, PolyStrata picks
 the same token at every position of the code and thinking answers (695 of 695). After the 16K prompt it does so at every
 position where the gap is 0.5 or more (144 of 144 in the continuation, 254 of 254 in the real text). Text after a long
 document has many more near-ties than a short answer (58 of the continuation's 256 positions and 135 of the real text's
 510 have a gap under 0.2, against 13 of the code answer's 400), which is why its agreement is lower. The perplexities
-match within 3% in every set. The 16K prompts were read by Strata's batched prompt path (15,872 tokens), the rest
+match within 3% in every set. The 16K prompts were read by PolyStrata's batched prompt path (15,872 tokens), the rest
 through the verify windows. These numbers are the FP16 prompt path's. With the MMQ prompt path (`STRATA_MMQ_KQ=1`) the
 continuation after the 16K prompt agrees at 92.2% (KL 0.029, three runs, identical).
 
@@ -210,7 +240,7 @@ same top 20 per position.
 Unsloth's `UD-IQ4_XS` at the same revision is in setup as a regular choice, the Unsloth family's first size:
 
 ```sh
-strata launch --family unsloth --model UD-IQ4_XS
+START-HERE.bat --setup --family unsloth --model UD-IQ4_XS        # Linux: ./setup.sh --setup ...
 ```
 
 It sits between IQ3_S and UD-Q4_K_XL. Its routed experts are IQ3_S gate/up (IQ4_XS in one layer) with IQ4_NL downs (Q8_0
@@ -223,8 +253,8 @@ Three shards, 93.7 GB:
 | `Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00003.gguf` | 49,835,229,856 | `577a38a2392b40ca2193cea502e1d92f60b8cd370675d308e0ec21885d9daaa7` |
 | `Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00003.gguf` | 43,836,407,744 | `d4634e6d84f0ebb0940be15c90d3790bf6464e3dea3a1cddc567dc0e83ad8833` |
 
-Setup treats it like UD-Q4_K_XL: the same RAM budget rule (your RAM less 24 GB, at most all 55 GiB of its experts, so a
-PC with about 80 GB of RAM or more holds all of them), the pack with `--compat-bf16`, no `experts.bin`, and one GPU by
+Setup treats it like UD-Q4_K_XL: the same RAM budget rule (your RAM less 17 GB, at most all 55 GiB of its experts, so a
+PC with about 72 GB of RAM or more holds all of them), the pack with `--compat-bf16`, no `experts.bin`, and one GPU by
 default. It uses the original model's image encoder.
 
 It packs and runs on a Strix Halo (AMD gfx1151, 128 GB unified memory), where prompts read at about 820 tokens/s at 8K
@@ -252,7 +282,7 @@ gives a relative error against the float product of 1.1 to 1.3e-2 on the CPU and
 
 > **Measured on:** one RTX 3060 12 GB (PCIe 3.0 x16), Xeon E5-2696 v4, 121 GiB DDR4-2400, Linux, CUDA 12.4. Every
 > expert in RAM, `--max-context 131072 --kv int8 --kv-resident 20480`, expert cache `auto` (1,960 slots, 5.06 GiB),
-> prompt chunk `auto` (6,144 tokens), greedy, `reasoning_effort` medium, one request at a time. Strata version not
+> prompt chunk `auto` (6,144 tokens), greedy, `reasoning_effort` medium, one request at a time. PolyStrata version not
 > recorded.
 
 | Prompt | Prompt read | Output |

@@ -66,9 +66,14 @@ def canary_script(step=0.004):
                         CANARY_PATCH + "while True:\n    try:\n        line = lines.get(timeout=STEP if active else None)", 1)
     assert CANARY_PATCH in text
     # VRAM and SAVE / RESTORE answer on the control lines, in the engine's own words
+    vram_override = '    if line.startswith("VRAM"):\n        print("VRAM vram_free_mib=100 expert_slots=1", flush=True)\n        continue\n'
+    vram_marker = '    if line == "VRAM" or line.startswith("VRAM "):'
+    has_vram = vram_marker in text
+    if has_vram:
+        text = text.replace(vram_marker, vram_override + vram_marker, 1)
     old = '    if line:\n        print("ERR unknown " + line[:20], flush=True)\n        continue\n'
     assert old in text
-    text = text.replace(old, '    if line.startswith("VRAM"):\n        print("VRAM vram_free_mib=100 expert_slots=1", flush=True)\n        continue\n'
+    text = text.replace(old, ("" if has_vram else vram_override) +
                         '    if line.startswith(("SAVE ", "RESTORE ")):\n'
                         '        print("SAVED 1 1 1.0" if line.startswith("SAVE") else "RESTORED 1 1 1.0", flush=True)\n'
                         '        continue\n' + old, 1)
@@ -597,6 +602,37 @@ class BatchOwnership(FakeEngines, unittest.TestCase):
             self.assertEqual(f.foreign(), [])
             self.assertEqual(f.tokens, expected_reply(f.canary)[:60])
         bg[0].cancel.set()
+        self.finish(bg)
+
+    def test_closing_an_admission_mid_prompt_sends_stop(self):
+        """A consumer leaving an active BGEN admission (gen.close() on a PP heartbeat, before cancel is polled) must
+        send STOP so the engine aborts the read instead of reading the whole abandoned prompt while holding ctl."""
+        sent = []
+        orig_send = self.engine._send
+
+        def spy_send(text):
+            sent.append(text.split()[0])
+            return orig_send(text)
+
+        bg = self.start_busy(n=2)
+        self.assertTrue(wait_until(lambda: sum(self.engine.slot_busy) >= 2))
+        with mock.patch.object(self.engine, "_send", side_effect=spy_send):
+            gen = self.engine.generate(prompt_ids("KA0001 SLOWPREFILL", 2600), 500, {}, threading.Event())
+            for tok in gen:
+                if tok is None:
+                    gen.close()
+                    break
+        self.assertEqual(sent, ["BGEN", "STOP"], f"closing a BGEN admission did not send STOP and abort: {sent}")
+        self.assertEqual(self.engine.last.get("finish"), "cancel", self.engine.last)
+        self.assertEqual(self.engine.last.get("generated"), 0, self.engine.last)
+        b = Client(self.engine, "LB0002", max_new=60)
+        b.start()
+        self.finish([b], timeout=15)
+        self.assertIsNone(b.error)
+        self.assertEqual(b.foreign(), [])
+        self.assertEqual(b.tokens, expected_reply("LB0002")[:60])
+        for c in bg:
+            c.cancel.set()
         self.finish(bg)
 
 

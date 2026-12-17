@@ -109,10 +109,10 @@ class CatalogRules(unittest.TestCase):
             self.assertIn(("qwen", "IQ3_XXS"), ids)
             models, families, contexts, source = cat.tables()
             self.assertEqual(source, "setup.py")                       # the same tables setup.py and the app read
-            own = cat.strata.own_families()                # #5869: Qwen3.6's sizes are its own table's (a size name can repeat across families)
+            # #5869: Qwen3.6's sizes are its own table's (a size name can repeat across families); PolyStrata: so are every strata-poly family's
             sizes = {(f["family"], s["model"]): s for f in cat.strata.model_table(cat.hardware()) for s in f["sizes"]}
             for r in rows:
-                want = sizes[(r.family, r.model)]["download_gb"] if r.family in own else models[r.model]["download_gb"]
+                want = sizes[(r.family, r.model)]["download_gb"] if (r.family, r.model) in sizes else models[r.model]["download_gb"]
                 self.assertAlmostEqual(r.download_gb, want)
             rec = [r for r in rows if r.recommended]
             self.assertEqual([(r.family, r.model) for r in rec], [("qwen", "IQ3_S")])      # 64 + 12 GB: the 64 GB tier
@@ -129,7 +129,7 @@ class CatalogRules(unittest.TestCase):
             self.assertEqual((rec["family"], rec["model"]), ("qwen", "IQ3_XXS"))
 
     def test_fit_on_matches_native_fit_ts(self):
-        # apps/host/src/lib/native-fit.ts: memory = experts + 1; GPU holds experts up to vram - 5; RAM holds up to ram - 10; the rest spills
+        # native-fit (strata_cli/launch/catalog.py): memory = experts + 1; GPU holds experts up to vram - 5; RAM holds up to ram - 10; the rest spills
         f = fit_on({"experts_gb": 42.9, "ram_needed_gb": 60}, 64.0, 12.0)
         self.assertEqual((f["memoryGb"], f["vramUseGb"], f["spillGb"]), (43.9, 12.0, 0.0))
         self.assertAlmostEqual(f["ramUseGb"], 35.9, places=1)
@@ -146,7 +146,8 @@ class CatalogRules(unittest.TestCase):
             cat = catalog(hw)
             rows = {r.model: r for r in cat.rows()}
             self.assertEqual(set(rows), {"Q2_0", "IQ3_XXS", "IQ3_S", "Gyro-S", "Gyro-M", "UD-IQ1_M",
-                                "UD-Q2_0", "UD-IQ2_XS", "UD-Q2_K_XL", "UD-IQ3_XXS", "UD-Q3_K_XL", "UD-IQ4_XS-v31", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL"})   # Unsloth's sets (round 0214: the Mac app repacks them)
+                                "UD-Q2_0", "UD-IQ2_XS", "UD-Q2_K_XL", "UD-IQ3_XXS", "UD-Q3_K_XL", "UD-IQ4_XS-v31", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
+                                "SQ-64", "SQ-96", "SQ-128"})   # Unsloth's sets + Hy4-Flash builds on Mac
             self.assertEqual([r.model for r in rows.values() if r.recommended], ["Q2_0"])
             self.assertEqual((rows["Q2_0"].verdict, rows["Q2_0"].words), ("slower", "may run slower"))
             self.assertEqual(rows["IQ3_S"].verdict, "slower")
@@ -324,14 +325,19 @@ class RunConfig(unittest.TestCase):
     def test_settings_view_values_survive_the_next_launch(self):
         # About > Settings on the web page writes into the config this model started with (serve/runconfig.py saves there).
         # The next `strata launch` rebuilds that file from the installed one: a saved value must not quietly revert there.
-        prev = {**self.BASE, "idle_unload_s": 300, "reasoning_budget_tokens": 4000, "api_monitor": True,
-                "sampling": {"temperature": 0.4}}
+        saved = {"idle_unload_s": 300.5, "reasoning_budget_tokens": 4000, "api_monitor": True, "fit_max_tokens": False,
+                 "thinking_max_codeblocks": 0, "script_filter": "auto",
+                 "conversation_cache_disk_mib": 8192, "conversation_cache_disk_queue_mib": 512,
+                 "conversation_cache_disk_min_tokens": 256, "conversation_cache_prefault_mib": 0}
+        prev = {**self.BASE, **saved, "sampling": {"temperature": 0.4}}
         cfg = derive_config(self.BASE, S.LaunchSettings(), bool_flags=frozenset(), prev=prev)
-        self.assertEqual((cfg["idle_unload_s"], cfg["reasoning_budget_tokens"], cfg["api_monitor"]), (300, 4000, True))
+        plain = derive_config(self.BASE, S.LaunchSettings(), bool_flags=frozenset())    # no earlier start: nothing to carry
+        for key, value in saved.items():
+            self.assertEqual(cfg[key], value, key)
+            self.assertIs(type(cfg[key]), type(value), key)                      # 0 and False compare equal
+            self.assertNotIn(key, plain)
         self.assertEqual(cfg["sampling"], {"temperature": 0.4})
         self.assertEqual(cfg["args"], self.BASE["args"])                          # nothing was added to the engine's command line
-        plain = derive_config(self.BASE, S.LaunchSettings(), bool_flags=frozenset())    # no earlier start: nothing to carry
-        self.assertNotIn("idle_unload_s", plain)
         lazy = derive_config({**self.BASE, "vision": True}, S.LaunchSettings(), bool_flags=frozenset(),
                              prev={**self.BASE, "lazy_load": True})
         self.assertNotIn("lazy_load", lazy)                                       # lazy loading is text-only; the page itself refuses it for a picture model
@@ -1176,13 +1182,13 @@ class ConnectCommand(unittest.TestCase):
     def test_list_and_unknown_names(self):
         code, out, _ = run_cli(["connect"])
         self.assertEqual(code, 0)
-        for h in ("opencode", "codex", "claude-code", "omp", "pi", "hermes", "openclaw", "deepseek-harness"):
+        for h in ("opencode", "codex", "claude-code", "cline", "omp", "pi", "hermes", "openclaw", "deepseek-harness"):
             self.assertIn(h, out)
         code, out, err = run_cli(["connect", "opncode"])
         self.assertEqual(code, 2)
         self.assertIn("Did you mean 'opencode'", err)
         code, out, _ = run_cli(["connect", "--output", "json"])
-        self.assertEqual(len(json.loads(out)["harnesses"]), 8)
+        self.assertEqual(len(json.loads(out)["harnesses"]), len(harness.HARNESSES))
 
     def test_prints_the_config_with_a_masked_key(self):
         code, out, err = run_cli(["connect", "opencode", "--url", "http://127.0.0.1:8123", "--key", "sk-strata-abcdefghij1234", "--model", "m1"])
@@ -1217,13 +1223,13 @@ class ConnectCommand(unittest.TestCase):
     def test_write_keeps_a_backup_and_merges(self):
         target = Path(os.environ["HOME"]) / ".config" / "opencode" / "opencode.json"
         target.parent.mkdir(parents=True)
-        target.write_text(json.dumps({"theme": "dark", "provider": {"other": {"a": 1}}}))
+        target.write_text(json.dumps({"theme": "dark", "providers": {"other": {"a": 1}}}))
         code, out, err = run_cli(["connect", "opencode", "--url", "http://127.0.0.1:8080", "--key", "sk-x1234567890abc", "--write", "--yes"])
         self.assertEqual(code, 0, err)
         data = json.loads(target.read_text())
         self.assertEqual(data["theme"], "dark")
-        self.assertIn("other", data["provider"])
-        self.assertIn("strata", data["provider"])
+        self.assertIn("other", data["providers"])
+        self.assertIn("strata", data["providers"])
         backups = list(target.parent.glob("opencode.json.strata-bak-*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(json.loads(backups[0].read_text())["theme"], "dark")
@@ -1256,18 +1262,18 @@ class ConnectCommand(unittest.TestCase):
 
     def test_all_eight_are_tested_configs(self):
         self.assertEqual([h.id for h in harness.HARNESSES],
-                         ["opencode", "codex", "claude-code", "omp", "pi", "hermes", "openclaw", "deepseek-harness"])
+                         ["opencode", "codex", "claude-code", "cline", "omp", "pi", "hermes", "openclaw", "deepseek-harness"])
         for h in harness.HARNESSES:
             self.assertTrue(h.tested, h.id)
             self.assertIn("tested", h.status)
 
     def test_opencode_has_limit_input_and_the_15k_compaction_buffer(self):
         cfg = json.loads(self.render("opencode")["files"][0]["text"])
-        m = cfg["provider"]["strata"]["models"]["qwen3.8-flash-next-q2_0"]
+        m = cfg["providers"]["strata"]["models"]["qwen3.8-flash-next-q2_0"]
         self.assertEqual(m["limit"], {"context": 32768, "input": 28672, "output": 4096})
         self.assertEqual(cfg["compaction"]["buffer"], 13672)                  # 28672 - 15000
-        self.assertEqual(cfg["provider"]["strata"]["options"]["baseURL"], "http://127.0.0.1:18900/v1")
-        self.assertEqual(cfg["provider"]["strata"]["options"]["apiKey"], "strata-local")
+        self.assertEqual(cfg["providers"]["strata"]["settings"]["baseURL"], "http://127.0.0.1:18900/v1")
+        self.assertEqual(cfg["providers"]["strata"]["settings"]["apiKey"], "strata-local")
 
     def test_codex_uses_responses_and_the_key_variable(self):
         out = self.render("codex", key="sk-real")

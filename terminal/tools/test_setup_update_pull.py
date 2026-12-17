@@ -42,13 +42,14 @@ class UpdatePull(unittest.TestCase):
         (self.origin / "CMakeLists.txt").write_text("project(strata VERSION 0.1.0)\n", encoding="utf-8")
         git(self.origin, "add", "-A")
         git(self.origin, "commit", "-q", "-m", "v1")
-        self.clone = self.tmp / "Strata"
+        self.clone = self.tmp / "PolyStrata"
         subprocess.run([GIT, "clone", "-q", str(self.origin), str(self.clone)], check=True, capture_output=True)
 
     def update(self, root: Path, file: Path, env=None):
+        # (git speaks English here: a test reads its words, and a translated git says them in the user's language)
         out = io.StringIO()
         with mock.patch.object(setup, "ROOT", root), mock.patch.object(setup, "__file__", str(file)), \
-                mock.patch.object(setup, "CONTROL", False), mock.patch.dict(os.environ, env or {}, clear=False), \
+                mock.patch.object(setup, "CONTROL", False),                 mock.patch.dict(os.environ, {"LC_ALL": "C", "LANGUAGE": "C", **(env or {})}, clear=False), \
                 mock.patch.object(setup.subprocess, "call", return_value=0) as call, contextlib.redirect_stdout(out):
             os.environ.pop(setup.PULLED_ENV, None) if not env else None
             rc = setup.update_pull(["--update", "--yes"])
@@ -72,14 +73,14 @@ class UpdatePull(unittest.TestCase):
         rc, call, out = self.update(self.clone, self.clone / "setup.py")
         self.assertEqual(rc, 0)
         self.assertEqual(out.count("\n"), 2, out)                               # "Getting the newest ..." + one summary line
-        self.assertIn("Got the newest Strata (60 files changed).", out)
+        self.assertIn("Got the newest PolyStrata (60 files changed).", out)
         for noise in ("rename ", "create mode", "Fast-forward", "Updating ", "|"):
             self.assertNotIn(noise, out)
         self.assertTrue((self.clone / "lib" / "f59.txt").is_file())
 
     def test_u1_up_to_date_says_so_in_one_line(self):
         rc, call, out = self.update(self.clone, self.clone / "setup.py")
-        self.assertIn("Strata is up to date.", out)
+        self.assertIn("PolyStrata is up to date.", out)
         self.assertNotIn("Already up to date", out)
 
     def test_u1_a_failing_pull_still_shows_gits_own_words(self):
@@ -145,6 +146,33 @@ class UpdatePull(unittest.TestCase):
         call.assert_not_called()
         self.assertIn("git status", out)
 
+    def test_a_clone_without_origin_main_is_not_taken_for_the_old_history(self):
+        """#4390: a failed pull on a clone that has no origin/main (the remote branch is gone from its refs) has no old history to
+        move off: the answer is the general one (git pull did not succeed), not the move to "the new history" that cannot work."""
+        git(self.clone, "update-ref", "-d", "refs/remotes/origin/main")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = setup.pull_onto_new_history(GIT, self.clone)
+        self.assertEqual(rc, 1)
+        self.assertIn("git pull did not succeed", out.getvalue())
+        self.assertNotIn("old history", out.getvalue())
+        self.assertEqual(git(self.clone, "branch", "--list", "pre-cleanup-backup*"), "")      # no backup branch was made
+
+    def test_a_clone_on_unrelated_history_is_still_moved(self):
+        """The case the function is for (#1276) is unchanged: origin/main exists and shares no commit with HEAD."""
+        orphan = self.tmp / "orphan"
+        orphan.mkdir()
+        git(orphan, "init", "-q", "-b", "main")
+        (orphan / "setup.py").write_text("# unrelated\n", encoding="utf-8")
+        git(orphan, "add", "-A")
+        git(orphan, "commit", "-q", "-m", "unrelated")
+        git(self.clone, "fetch", "-q", str(orphan), "main:refs/remotes/origin/main", "--force")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = setup.pull_onto_new_history(GIT, self.clone)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn("Moved to the new history", out.getvalue())
+
     def test_a_clone_on_a_fixed_release_says_so_and_stops(self):
         """P6: a clone on a tag or a commit used to get "Files you changed here can stop it: git status lists them"."""
         git(self.origin, "tag", "v1")
@@ -181,6 +209,83 @@ class UpdatePull(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual((self.clone / "setup.py").read_text(encoding="utf-8"), "# v2\n")
 
+    def test_poly_release_tag_at_latest_continues_to_update_install(self):
+        """#797: after `git checkout v0.2.20-poly.15` when `main` is ahead, `--update` must NOT reject the
+        detached release tag and bounce the user back to `main`; it returns None so update_install() runs."""
+        git(self.origin, "tag", "v0.2.20-poly.15")
+        (self.origin / "setup.py").write_text("# unreleased on main\n", encoding="utf-8")
+        git(self.origin, "commit", "-q", "-am", "ahead of poly.15")
+        git(self.clone, "fetch", "-q", "--tags")
+        git(self.clone, "checkout", "-q", "v0.2.20-poly.15")
+        (self.clone / "my-notes.txt").write_text("untracked\n", encoding="utf-8")
+        with mock.patch.object(setup, "poly_latest_release_tag", return_value="v0.2.20-poly.15"):
+            rc, call, out = self.update(self.clone, self.clone / "setup.py")
+        self.assertIsNone(rc, out)
+        call.assert_not_called()
+        self.assertIn("up to date on release v0.2.20-poly.15", out)
+        self.assertNotIn("on a fixed release, not a branch", out)
+        self.assertEqual((self.clone / "setup.py").read_text(encoding="utf-8"), "# v1\n")
+
+    def test_poly_release_tag_advances_to_newer_stable_tag_and_skips_rc(self):
+        """#797: a clone on v0.2.20-poly.14 advances to v0.2.20-poly.15 on `--update`, ignoring `-rc` tags."""
+        git(self.origin, "tag", "v0.2.20-poly.14")
+        (self.origin / "setup.py").write_text("# poly.15\n", encoding="utf-8")
+        git(self.origin, "commit", "-q", "-am", "poly.15")
+        git(self.origin, "tag", "v0.2.20-poly.15")
+        (self.origin / "setup.py").write_text("# poly.16-rc.1\n", encoding="utf-8")
+        git(self.origin, "commit", "-q", "-am", "poly.16-rc.1")
+        git(self.origin, "tag", "v0.2.20-poly.16-rc.1")
+        git(self.clone, "fetch", "-q", "--tags")
+        git(self.clone, "checkout", "-q", "v0.2.20-poly.14")
+        (self.clone / "untracked.txt").write_text("keep\n", encoding="utf-8")
+        with mock.patch.object(setup, "poly_latest_release_tag", return_value=None):
+            rc, call, out = self.update(self.clone, self.clone / "setup.py")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.clone / "setup.py").read_text(encoding="utf-8"), "# poly.15\n")
+        self.assertEqual(setup.current_poly_release_tag(GIT, self.clone), "v0.2.20-poly.15")
+        self.assertIn("Got PolyStrata release v0.2.20-poly.15", out)
+        call.assert_called_once()
+        self.assertEqual(call.call_args[1]["env"][setup.PULLED_ENV], "1")
+
+    def test_poly_release_tag_respects_published_latest_over_unpublished_git_tag(self):
+        """#797: if a newer git tag exists before GitHub publishes its release, stay on the published latest."""
+        git(self.origin, "tag", "v0.2.20-poly.15")
+        (self.origin / "setup.py").write_text("# poly.16 unpublished\n", encoding="utf-8")
+        git(self.origin, "commit", "-q", "-am", "poly.16")
+        git(self.origin, "tag", "v0.2.20-poly.16")
+        git(self.clone, "fetch", "-q", "--tags")
+        git(self.clone, "checkout", "-q", "v0.2.20-poly.15")
+        with mock.patch.object(setup, "poly_latest_release_tag", return_value="v0.2.20-poly.15"):
+            rc, call, out = self.update(self.clone, self.clone / "setup.py")
+        self.assertIsNone(rc, out)
+        call.assert_not_called()
+        self.assertEqual(setup.current_poly_release_tag(GIT, self.clone), "v0.2.20-poly.15")
+
+    def test_poly_release_tag_with_dirty_tracked_file_stops_cleanly(self):
+        git(self.origin, "tag", "v0.2.20-poly.14")
+        (self.origin / "setup.py").write_text("# poly.15\n", encoding="utf-8")
+        git(self.origin, "commit", "-q", "-am", "poly.15")
+        git(self.origin, "tag", "v0.2.20-poly.15")
+        git(self.clone, "fetch", "-q", "--tags")
+        git(self.clone, "checkout", "-q", "v0.2.20-poly.14")
+        (self.clone / "setup.py").write_text("# local edit\n", encoding="utf-8")
+        with mock.patch.object(setup, "poly_latest_release_tag", return_value="v0.2.20-poly.15"):
+            rc, call, out = self.update(self.clone, self.clone / "setup.py")
+        self.assertEqual(rc, 1, out)
+        call.assert_not_called()
+        self.assertIn("local changes to tracked files", out)
+        self.assertEqual((self.clone / "setup.py").read_text(encoding="utf-8"), "# local edit\n")
+
+    def test_poly_release_tag_fetch_failure_continues_engine_check(self):
+        git(self.origin, "tag", "v0.2.20-poly.15")
+        git(self.clone, "fetch", "-q", "--tags")
+        git(self.clone, "checkout", "-q", "v0.2.20-poly.15")
+        git(self.clone, "remote", "set-url", "origin", str(self.tmp / "gone"))
+        rc, call, out = self.update(self.clone, self.clone / "setup.py")
+        self.assertIsNone(rc, out)
+        call.assert_not_called()
+        self.assertIn("could not check for newer releases", out)
+
     def test_an_update_started_by_a_pull_or_by_the_app_does_not_pull(self):
         (self.origin / "setup.py").write_text("# v2\n", encoding="utf-8")
         git(self.origin, "commit", "-q", "-am", "v2")
@@ -197,7 +302,7 @@ class UpdatePull(unittest.TestCase):
         (zipped / "CMakeLists.txt").write_text("project(strata VERSION 0.1.0)\n", encoding="utf-8")
         rc, call, out = self.update(zipped, zipped / "setup.py")
         self.assertIsNone(rc)
-        self.assertIn("archive/refs/heads/main.zip", out)
+        self.assertIn("https://github.com/simplexai-labs/PolyStrata/archive/refs/heads/main.zip", out)   # PolyStrata's, not the Strata project's
 
     def test_an_installed_terminal_neither_pulls_nor_talks(self):
         installed = self.tmp / "install" / "terminal" / "0.2.16"

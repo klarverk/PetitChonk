@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from strata_control.childenv import windows_no_window_kwargs
 from strata_control.user_args import MULTI_VALUE_FLAGS
 
 _ENTRY = re.compile(r"^  (--[A-Za-z0-9][A-Za-z0-9-]*)( +)?(.*)$")
@@ -192,7 +193,7 @@ def build_rows(engine_help: str | None, base_args: list[Any], tuned_args: list[A
         else:
             t = t if t is not None else ""
         shown = lambda v: "on" if v == "" and not is_env and name in (base if v is d else tuned) else v     # noqa: E731
-        y = extra.get(name, "")
+        y = ("on" if extra[name] == "" else extra[name]) if name in extra else ""
         # #5136: the engine reads environment settings that its --help does not list, so a name with no row here is not a typing
         # mistake, and its default is not known (the run config's value is shown when it has one).  Only a flag is checked.
         if p:
@@ -238,7 +239,7 @@ def engine_help_text(engine: str | Path | None) -> str | None:
     try:
         from strata_control import tuning
         proc = subprocess.run([*tuning.engine_command(Path(engine)), "--help"], capture_output=True, text=True, errors="replace", timeout=20,
-                              env=tuning.engine_env(Path(engine)))
+                              env=tuning.engine_env(Path(engine)), **windows_no_window_kwargs())
     except Exception:                                        # noqa: BLE001
         return None
     text = f"{proc.stdout or ''}\n{proc.stderr or ''}"

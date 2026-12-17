@@ -42,6 +42,7 @@ void Kolibri1::begin_pass() {
 }
 
 void Kolibri1::load_geometry() {
+    check_tu_abi("kolibri1");
     load_shape();
     auto find = [&](const char* key) { return meta_in(*gg_, key); };
     auto need = [](bool ok, const char* what) {
@@ -339,7 +340,8 @@ void Kolibri1::save_layer(int il, int64_t pos, uint8_t* dst) {
     const auto save_ring = [&](const uint8_t* cache, size_t row) {
         std::memset(dst, 0, (size_t) keep_ * row);   // the places of positions before the sequence's start
         window_runs(pos, [&](size_t slot, size_t at, size_t m) {
-            ck(cudaMemcpy(dst + slot * row, cache + at * row, m * row, cudaMemcpyDeviceToHost), "save state");
+            ck(cudaMemcpyAsync(dst + slot * row, cache + at * row, m * row, cudaMemcpyDeviceToHost, cs(st_)),
+               "save state");
         });
         dst += (size_t) keep_ * row;
     };
@@ -553,8 +555,8 @@ void Kolibri1::route(int il, const float* logits, int32_t, int* ids, float* w, f
 
 bool Kolibri1::route_card(int il, int n, int32_t* ids, float* w) {
     const Block& B = blocks_[(size_t) il];
-    route_rows(rl_, n_expert_, n_used_, n, kGateSigmoidLogitAdd, 1.f, fp(B.probs_b_dev), nullptr,
-               /*norm*/ false, /*w_scale*/ 0.f, ids, w, st_);
+    route_rows_card(n, kGateSigmoidLogitAdd, 1.f, fp(B.probs_b_dev), nullptr,
+                    /*norm*/ false, /*w_scale*/ 0.f, ids, w);
     return true;
 }
 

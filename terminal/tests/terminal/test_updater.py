@@ -227,6 +227,9 @@ class EngineUpdate(UpdaterCase):
         self.assertIn("unchanged", result["error"])
         self.assertNotIn("server_exited", result["error"], "the engine's own words stay out of the sentence")
         self.assertIn("strata update --force", result["error"])
+        kept_log = self.components / ".updates" / "logs" / "test-start-0.1.47.log"
+        self.assertIn(str(kept_log), result["error"])
+        self.assertTrue(kept_log.is_file())
         self.assertEqual(self.resolved(), "0.1.45")
         self.assertEqual(self.engine_folders(), [f"0.1.45-{self.platform}-{self.tag}"], "the failed engine was never put in the live folder")
         self.assertEqual(sorted(p.name for p in (self.components / ".s").iterdir()), [])
@@ -513,6 +516,26 @@ class LightTestStart(unittest.TestCase):
         self.assertEqual(updater.light_test_args(["--max-context", "abc"]), ["--max-context", "abc"])
 
 
+class TestStartLog(unittest.TestCase):
+    def test_long_startup_lines_do_not_hide_the_final_native_pack_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sandbox = Path(directory)
+            error = "is a native (IQ) pack: it needs --native SHARD1, --spec T (T >= 2) and --prefill CHUNK"
+            (sandbox / "engine.log").write_text(
+                "strata generate: PCIe probe: " + "probe details " * 30 + "\n"
+                "strata generate: this CPU has no AVX-512: the expert kernels run on AVX-2\n"
+                "strata generate: /models/" + "long-model-name/" * 80 + error + "\n", encoding="utf-8")
+            component = mock.Mock(version="0.1.54")
+            tail = updater._log_tail(sandbox, component)
+            self.assertTrue(tail.endswith(error))
+            self.assertLessEqual(len(tail), 1003)
+            ctx = mock.Mock(components=sandbox, test_timeout=600)
+            failure = updater._test_start_failure(component, {"error": "server_exited"}, ctx, tail)
+            self.assertIn(error, failure.reason)
+            self.assertIn(str(sandbox / ".updates" / "logs" / "test-start-0.1.54.log"), str(failure))
+            self.assertIn("unchanged", str(failure))
+
+
 class LazyModel(UpdaterCase):
     """A server that is "ready" with its model unloaded has not generated anything yet; the test start forces the load and the probe."""
 
@@ -586,52 +609,6 @@ class LazyModel(UpdaterCase):
 
 
 class OtherComponents(UpdaterCase):
-    def build_with_app(self, version="0.2.0", tamper=False):
-        public, secret = fx.minisign_pair()
-        installer = os.urandom(5000)
-        (self.release / "app").mkdir(parents=True, exist_ok=True)
-        (self.release / "app" / "Strata_setup.bin").write_bytes(installer)
-        sig = fx.minisign_sign(installer + (b"x" if tamper else b""), secret)
-        app = {"version": version, "notes": "Faster starts.", "pub_date": "2026-10-15T00:00:00Z",
-               "platforms": {feedmod.TAURI_TARGETS[self.platform]: {"url": "app/Strata_setup.bin", "signature": sig,
-                                                              "sha256": hashlib.sha256(installer).hexdigest(), "size": len(installer)}}}
-        (self.root / "tauri.json").write_text(json.dumps(app))
-        from feed_tool import build_feed
-        (self.release / "engine").mkdir(exist_ok=True)
-        build_feed(self.release, key=self.key, sequence=self.sequence + 1, app_json=self.root / "tauri.json")
-        self.sequence += 1
-        return public, installer
-
-    def test_the_app_installer_is_downloaded_and_its_signature_checked(self):
-        public, installer = self.build_with_app()
-        ctx = self.ctx(app_version="0.1.0", environ={**os.environ, "STRATA_APP_UPDATE_PUBKEY": public})
-        report = updater.check(ctx)
-        self.assertEqual((report["app"]["status"], report["app"]["offered"]), ("available", "0.2.0"))
-        out = updater.run_update(ctx, engine=False, control=False, app=True)
-        result = out["results"][0]
-        self.assertEqual((out["exit_code"], result["status"]), (0, "downloaded"), out)
-        self.assertEqual(Path(result["path"]).read_bytes(), installer)
-        self.assertEqual((self.release / "app" / "latest.json").exists(), True, "the Tauri updater's file is written beside the feed")
-        self.assertEqual(self.engine_folders(), [], "an app-only update downloads 0 engine bytes")
-        self.assertEqual(self.archive_requests(), [])
-        self.assertTrue(all(r[1].startswith(("/strata-feed", "/app/")) for r in self.server.requests))
-
-    def test_an_installer_with_a_bad_signature_is_deleted(self):
-        public, _ = self.build_with_app(tamper=True)
-        ctx = self.ctx(app_version="0.1.0", environ={**os.environ, "STRATA_APP_UPDATE_PUBKEY": public})
-        out = updater.run_update(ctx, engine=False, control=False, app=True)
-        self.assertEqual(out["exit_code"], 5)
-        self.assertIn("signature", out["results"][0]["error"])
-        self.assertFalse((self.components / ".updates" / "app").exists() and any((self.components / ".updates" / "app").iterdir()))
-
-    def test_no_app_key_no_app_download(self):
-        self.build_with_app()
-        ctx = self.ctx(app_version="0.1.0", environ={k: v for k, v in os.environ.items() if k != "STRATA_APP_UPDATE_PUBKEY"})
-        with mock.patch.object(updater, "app_public_key", return_value=None):
-            out = updater.run_update(ctx, engine=False, control=False, app=True)
-        self.assertEqual(out["exit_code"], 5)
-        self.assertEqual([r for r in self.server.requests if r[1].startswith("/app/")], [])
-
     def test_control_is_staged_run_once_and_pointed_at(self):
         bundle = self.root / "control-bundle"
         (bundle / "strata_control").mkdir(parents=True)
@@ -810,6 +787,7 @@ class Cli(UpdaterCase):
         self.assertEqual(code, 6, text + err)
         self.assertIn("NOT changed", text)
         self.assertIn("unchanged", text)
+        self.assertIn(str(self.components / ".updates" / "logs" / "test-start-0.1.47.log"), text)
         self.assertEqual(self.resolved(), "0.1.45")
 
     def test_jsonl_streams_progress_and_ends_with_the_result(self):

@@ -1,10 +1,30 @@
 r"""pytest: setup.py's data-folder migration (#198) saves the data folder it settled on in the user's settings file
-(%APPDATA%\Strata\settings.json, ~/.config/strata/settings.json) and can MOVE model files from a folder it finds there.
+(%APPDATA%\PolyStrata\settings.json, ~/.config/strata/settings.json) and can MOVE model files from a folder it finds there.
 A test that reaches it must never touch the real file, so the whole session gets its own config home."""
 import os
+import sys
 import tempfile
 
 import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _fresh_setup_globals():
+    """setup.py holds process-wide state (SHAPE_ENGINE, OLD_GPUS, GPU_PICK) that direct entry-point tests
+    mutate without restoring. Reset it around each test when setup is loaded so parallel workers with
+    different file orderings do not leak state across test files."""
+    def reset():
+        s = sys.modules.get("setup")
+        if s is not None:
+            if isinstance(getattr(s, "SHAPE_ENGINE", None), dict):
+                s.SHAPE_ENGINE.clear()
+            if hasattr(s, "OLD_GPUS"):
+                s.OLD_GPUS = None
+            if hasattr(s, "GPU_PICK"):
+                s.GPU_PICK = None
+    reset()
+    yield
+    reset()
 
 
 @_pytest.fixture(autouse=True)
@@ -35,12 +55,20 @@ def _no_language_of_the_box():
         yield
 
 
+# serve/winjob.py keeps the real subprocess.Popen class at its first import (`_REAL_POPEN`, to tell a test's stand-in from a real child). A test that replaces
+# subprocess.Popen and is the first to import it (which test comes first depends on how `tools/check --shard` splits the files) left it a Mock, and every later
+# start_contained() call failed with "isinstance() arg 2 must be a type" (Windows shard 3/4 of INT-0217). Import it here, before any test runs.
+try:
+    import serve.winjob  # noqa: F401
+except ImportError:
+    pass
+
 _home = tempfile.mkdtemp(prefix="strata-pytest-config-")
-# a STRATA_SETTINGS_FILE inherited from the shell would point every test at the real file whatever APPDATA says (strata_mcp.Strata.settings_path): none for the session
+# a STRATA_SETTINGS_FILE inherited from the shell would point every test at the real file whatever APPDATA says (strata_mcp.PolyStrata.settings_path): none for the session
 os.environ.pop("STRATA_SETTINGS_FILE", None)
 os.environ["APPDATA"] = _home
 os.environ["XDG_CONFIG_HOME"] = _home
-# The per-user STATE and DATA folders too (%LOCALAPPDATA%\Strata: tuning/recheck.json, the engine store, the update records; ~/.local/state, ~/.local/share).
+# The per-user STATE and DATA folders too (%LOCALAPPDATA%\PolyStrata: tuning/recheck.json, the engine store, the update records; ~/.local/state, ~/.local/share).
 # A test that installs a stub engine marks saved tuning presets for a re-check there: on 2026-10-24 one such run left an entry in the owner's real
 # tuning\recheck.json. A test that wants a place of its own still names it (STRATA_COMPONENTS_DIR, state_base=...).
 os.environ["LOCALAPPDATA"] = _home

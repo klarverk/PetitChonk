@@ -35,7 +35,7 @@ REGISTER = ROOT / "terminal" / "data" / "settings-register.json"
 SETTINGS_PAGE = "docs/SETTINGS.md"
 
 ENGINE_DIRS = ("engine/src", "engine/include", "engine/metal/src", "engine/sycl/src")
-LAUNCH_PATHS = ("strata_control", "strata_cli", "terminal/setup.py", "app/host/server", "serve")
+LAUNCH_PATHS = ("strata_control", "strata_cli", "terminal/setup.py", "serve")
 DOC_PATHS = ("docs", "README.md", "AGENTS.md")
 LAUNCH_EXT = (".py", ".mjs", ".js", ".cjs", ".ts")
 SKIP_PARTS = ("node_modules", "/tests/", "/test/", "__pycache__")
@@ -518,6 +518,8 @@ def _where(e):
 
 
 def _kind(e):
+    if e["name"] == "STRATA_COLD_LUT_CACHE":
+        return "`auto` / `off` / `PATH`"
     return {"flag": "on / off", "int": "number", "float": "number", "string": "text", "debug-gated": "on / off"}.get(e["parse"], e["parse"])
 
 
@@ -542,13 +544,14 @@ def render_page(entries):
         "",
         "<!-- Generated from terminal/data/settings-register.json by tools/settings_register.py --docs. Do not edit by hand; change the register. -->",
         "",
-        "The engine reads its settings from environment variables whose names start with `STRATA_`. The Terminal and the app choose what",
+        "The engine reads its settings from environment variables whose names start with `STRATA_`. Setup and the engine choose what",
         "your hardware needs, so most people never set one. This page lists the ones meant for people: switches that are off until you",
         "turn them on, and switches that take a newer default back to the earlier behaviour. The other settings are for measuring and",
         "debugging and are kept in `terminal/data/settings-register.json`.",
         "",
-        "A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`",
-        "puts it in the model's run configuration.",
+        "A number or a word is set like any environment variable, for example `STRATA_KVA=1`, or in the `\"env\"` of the model's run config",
+        "(`terminal/strata-<model>.json`), which the server passes to the engine. The Strata project's Terminal writes it there with",
+        "`strata launch --set NAME=value`.",
         "",
         f"## Switches you can turn on ({len(optin)})",
         "",
@@ -612,6 +615,10 @@ def build(with_git=True):
         sites = reads[nm]
         kind, dstate, dflt = _merge_parse(sites)
         backends = sorted({s["backend"] for s in sites})
+        if nm == "STRATA_COLD_LUT_CACHE":
+            # The empty-string check looks like a flag. Metal and SYCL also build this shared engine.
+            kind, dstate, dflt = "string", None, "auto"
+            backends = sorted(set(backends) | {"metal", "sycl"})
         e = {
             "name": nm,
             "backends": backends,

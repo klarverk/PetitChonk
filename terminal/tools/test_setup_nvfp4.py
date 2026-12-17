@@ -259,7 +259,7 @@ class MockedInstall(unittest.TestCase):
         self.assertNotIn("--embd-gguf", a)                  # its dense GGUF holds the token embedding
         self.assertTrue(self.flag(a, "--mtp").endswith(base + "/mtp/rt"))   # NVIDIA's own draft layer, not Qwen's
         self.assertIn("NVIDIA Open Model Agreement", out)
-        self.assertIn("turned into a Strata pack on this PC", out)
+        self.assertIn("turned into a PolyStrata pack on this PC", out)
 
     def test_qad_reads_pictures_with_its_prepared_dense_gguf(self):
         code, out, cfg, _ = self.run_install("128GB-1x24GB", "NVFP4-QAD", extra_argv=["--vision", "gpu"])
@@ -274,11 +274,12 @@ class MockedInstall(unittest.TestCase):
         code, out, cfg, _ = self.run_install("96GB-1x16GB")    # 68 GB of experts + 10 GB beside them fit 95.8
         self.assertEqual(code, 0, out[-2000:])
         self.assertFalse({"--mmap-experts", "--resident-experts"} & set(cfg["args"]))
-        code, out, cfg, _ = self.run_install("64GB-1x32GB")    # 64 GB: the RAM-budget mode (RAM less 24 GB)
+        code, out, cfg, _ = self.run_install("64GB-1x32GB")    # 64 GB: the RAM-budget mode (RAM less 17 GB)
         self.assertEqual(code, 0, out[-2000:])
         a = cfg["args"]
         self.assertFalse({"--mmap-experts", "--resident-experts"} & set(a))
-        self.assertEqual(a[a.index("--resident-budget-gib") + 1], "40")
+        self.assertEqual(a[a.index("--resident-budget-gib") + 1], "47")
+        self.assertEqual(cfg["ui_budget_work_gib"], 40)    # 0.2.17: what "Leave 20% for my work" keeps (the RAM less 24)
 
     def test_amd_is_refused_with_a_recommendation(self):
         import test_setup_golden as G
@@ -313,6 +314,8 @@ class MockedInstall(unittest.TestCase):
             eng.mkdir()
             (eng / "BUILD.json").write_text(json.dumps(meta_in))
             (eng / setup.EXE).write_bytes(b"engine")
+            # the ready-made engine's image encoder: without it engine_step() compiles before the NVFP4 check is reached
+            (eng / setup.VEXE).write_bytes(b"encoder")
 
             def fake_build(gpu, vision, yes, llama, toolkit=None, portable=False):
                 built.append({"gpu": gpu, "portable": portable, "toolkit": toolkit})

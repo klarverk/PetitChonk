@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from strata_control import profiles
+from strata_control.childenv import windows_no_window_kwargs, windows_passthrough_kwargs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -393,7 +394,7 @@ def parser() -> argparse.ArgumentParser:
                              "a fabricated improvement.")
     ts_run.add_argument("--state-dir", default=None,
                         help="where runs are recorded (default: $STRATA_TIMESKIP_DIR or "
-                             "$XDG_STATE_HOME/strata/time-skip, %%LOCALAPPDATA%%\\Strata\\time-skip on Windows)")
+                             "$XDG_STATE_HOME/polystrata/time-skip, %%LOCALAPPDATA%%\\PolyStrata\\time-skip on Windows)")
     ts_run.add_argument("--output", choices=("human", "json"), default="human")
 
     ts_status = timeskip_sp.add_parser("status", help="read a run's durable state and evidence")
@@ -533,6 +534,9 @@ def parser() -> argparse.ArgumentParser:
     code_sessions = code_sp.add_parser("sessions", help="shared harness sessions")
     code_sessions.add_argument("action", choices=("list",))
     code_sessions.add_argument("--output", choices=("human", "json"), default="human")
+    complete = sp.add_parser("complete", help="print a bash, zsh or fish tab-completion script for the strata command")
+    complete.add_argument("--shell", choices=("bash", "zsh", "fish"), default="bash",
+                          help="which shell to print the script for (default bash)")
     for one_shot in (profile_create, profile_list, profile_show, profile_validate, profile_set,
                      profile_source, profile_edit, profile_history, profile_rollback, doctor,
                      components_verify, models_list, models_inspect, models_import, models_move, calibrate,
@@ -650,9 +654,9 @@ def _import_problem(plan: dict) -> str:
 
 
 def _models_move(a: argparse.Namespace) -> int:
-    from strata_control import discovery, models, models_move as mm
+    from strata_control import discovery, models, models_move as mm, paths
     machine = a.output in ("json", "jsonl")
-    old = Path(a.source) if a.source else discovery.data_dir(Path.home() / "Strata")[0]
+    old = Path(a.source) if a.source else discovery.data_dir(Path.home() / paths.APP_NAME)[0]
     if a.status or a.resume or a.leave:
         return _models_move_unfinished(a, old)
     if not a.to:
@@ -1093,8 +1097,15 @@ def _direct_calibration(ref: str, kind: str, report_path: Path, action) -> tuple
 
 
 def _calibration(a: argparse.Namespace) -> int:
+    from serve import hy4_kind
     from strata_control import calibration
     machine = a.output == "json"
+    try:
+        _p, _s, _r, _cfg = _source(a.profile)
+    except Exception:                                        # noqa: BLE001
+        _cfg = {}
+    if hy4_kind.is_hy4(_cfg):
+        return _error("Tencent Hy4-Flash needs no calibration: its speed and memory placement are set automatically by strata-hy4.", 2, machine)
     if (a.out and not a.measure) or (a.exclusive and not (a.measure or a.apply_result or a.rollback_result)):
         return _error("--out is only for --measure; --exclusive is only for --measure, --apply-result "
                       "or --rollback-result", 2, machine)
@@ -1197,6 +1208,22 @@ def _bench(a: argparse.Namespace) -> int:
         return _success({"summary": result}, machine=machine,
                         human=bench.format_summary(result))
     if a.bench_command == "compare":
+        from strata_cli import bench_standard
+        # #4325: the default run writes the standard report, which `bench.load` does not read. Two standard reports are compared here; one of each kind is said plainly.
+        base_std, cand_std = bench_standard.load_if_standard(Path(a.baseline)), bench_standard.load_if_standard(Path(a.candidate))
+        if (base_std is None) != (cand_std is None):
+            raise ProfileError("cannot compare a standard benchmark result with a serving-suite result: give two results of the same kind", 5)
+        if base_std is not None:
+            result = bench_standard.compare(base_std, cand_std)
+            if a.output == "markdown":
+                rendered = bench_standard.markdown_comparison(result)
+                if a.out:
+                    bench.write_markdown(Path(a.out), rendered)
+                    print(f"Markdown comparison: {Path(a.out).resolve()}")
+                else:
+                    print(rendered, end="")
+                return 0
+            return _success({"comparison": result}, machine=machine, human=bench_standard.format_comparison(result))
         result = bench.compare(bench.load(Path(a.baseline)), bench.load(Path(a.candidate)))
         if a.output == "markdown":
             rendered = bench.markdown_comparison(result)
@@ -1617,7 +1644,7 @@ def _timeskip(a: argparse.Namespace) -> int:
         env = {**os.environ, "STRATA_TIMESKIP_PROMPT": prompt,
                "STRATA_TIMESKIP_ATTEMPT": str(attempt)}
         proc = subprocess.run(a.revise_command, shell=True, cwd=str(candidate), env=env,
-                              capture_output=True, text=True, errors="replace")
+                              capture_output=True, text=True, errors="replace", **windows_no_window_kwargs())
         if proc.returncode != 0:
             raise time_skip.TimeSkipError(
                 f"the revision command failed (exit {proc.returncode}): "
@@ -2126,7 +2153,7 @@ def _install(a: argparse.Namespace) -> int:
         from strata_cli.launch.catalog import install_root
         env.setdefault("STRATA_INSTALL_DIR", str(install_root()))
     return subprocess.call([sys.executable, str(installer), "--update" if a.update else "--setup", *extra],
-                           cwd=str(installer.parent), env=env)
+                           cwd=str(installer.parent), env=env, **windows_passthrough_kwargs())
 
 
 def _access_retry(a: argparse.Namespace, error: BaseException) -> int | None:
@@ -2200,6 +2227,10 @@ def _run(a: argparse.Namespace) -> int:
             return _timeskip(a)
         if a.command == "presets":
             return tune_commands.presets_command(a)
+        if a.command == "complete":
+            from strata_cli import completion
+            sys.stdout.write(completion.script(parser(), a.shell))
+            return 0
         if a.command in ("launch", "connect"):
             from strata_cli.launch import cmd as launch_cmd
             return launch_cmd.run_launch(a) if a.command == "launch" else launch_cmd.run_connect(a)

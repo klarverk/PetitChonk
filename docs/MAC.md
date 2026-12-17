@@ -1,7 +1,7 @@
 # PolyStrata on a Mac (Apple Silicon, Metal)
 
-This page is for people with an Apple Silicon Mac (M1 or newer). Strata runs there on its own Metal engine: the NVIDIA kernels
-are replaced by Metal ones (`metal/`), and the host code and the server are the PC's. Intel Macs cannot run it.
+This page is for people with an Apple Silicon Mac (M1 or newer). PolyStrata runs there on its own Metal engine: the NVIDIA kernels
+are replaced by Metal ones (`engine/metal/`), and the host code and the server are the PC's. Intel Macs cannot run it.
 
 > **On this page:** [What you need](#what-you-need) · [Install](#install) · [Defaults](#defaults-and-options) ·
 > [Gyro](#gyro-s-and-gyro-m-agentionais-trellis-experts) · [Measured](#measured-m5-max-128-gb) · [Limits](#limits-this-version) ·
@@ -9,17 +9,12 @@ are replaced by Metal ones (`metal/`), and the host code and the server are the 
 
 ## Quick start
 
-There are two ways in:
+Install Apple's Command Line Tools once (`xcode-select --install`; Xcode itself is not needed), then run `./setup.sh` in the
+PolyStrata folder. It sets things up the way `START-HERE.bat` does on Windows and builds the engine on your Mac (about 1 to
+15 minutes); there is no ready-made Mac engine in this repository's releases. `./setup.sh --list-models` lists every model
+and size.
 
-- **The Strata app (`.dmg`) and the Terminal (`strata launch`).** The Metal engine comes ready-made: the `.dmg` has it inside and
-  the Terminal fetches it as an engine component. Nothing is built on your Mac and you need no Command Line Tools. If macOS says
-  the app is "damaged", see [Troubleshooting](TROUBLESHOOTING.md#the-desktop-app-and-the-terminal). How the builds are signed:
-  [packaging/mac/README.md](../tools/packaging/mac/README.md).
-- **From source: `./setup.sh`.** It sets things up the way `START-HERE.bat` does on Windows and builds the engine on your Mac
-  (about 1 to 15 minutes).
-
-Pictures are on by default in the app, the Terminal and the source build ([Limits](#limits-this-version)). The NVIDIA, AMD and
-Intel engines are unchanged.
+Pictures are on by default ([Limits](#limits-this-version)). The NVIDIA, AMD and Intel engines are unchanged.
 
 **Status:** new. It was measured on three Macs: an M5 Max with 128 GB, where the model stays in memory, and an M4 Mac mini with
 32 GB and an M1 Max with 34 GB, where the experts stream from the SSD. Other chips are untested, and reports help
@@ -42,6 +37,8 @@ These families use native Metal `strata-poly`:
 | `tiel` | Tiel Coder 35B-A3B |
 | `minicpmv` | MiniCPM-V 4.7 35B-A3B |
 | `lfm25` | LFM2.5-24B-A2B |
+| `inkling` | Inkling 2 Mini |
+| `qwen4` | Qwen4-35B-A3B |
 
 List their quantizations and download sizes, or set up an existing LFM file without downloading model assets:
 
@@ -54,7 +51,9 @@ List their quantizations and download sizes, or set up an existing LFM file with
 `--no-download-models` requires complete local model, draft and (when requested) projector files. Python packages
 and build dependencies are separate. Files retain the shared installer's filenames and pinned checksums.
 `--family` selects the smaller engine; a setup without it keeps the existing Qwen3.8 choice and defaults.
-Within a smaller family, the default is its smallest download; `--model` keeps an explicit choice.
+Within a smaller family, the default is its smallest download; `--model` keeps an explicit choice. Inkling 2 Mini
+takes UD-Q3_K_XL from 32 GB of unified memory and UD-Q2_K_XL below that (UD-Q4_K_XL has not been measured on a Mac),
+and reads pictures on the CPU: its picture tower has no Metal kernels.
 
 This is **experimental**. LFM2.5 UD-Q3_K_XL has passed the real-weight smoke test below, and it and Qwen3.6
 UD-Q2_K_XL have answered prompts up to 7,000 tokens on an M5 Ultra; the other families and quantizations have not
@@ -65,11 +64,12 @@ context is 8,192 tokens.
 The engine uses the shared PolyStrata architecture code, expert cache, CPU experts, conversations, batching and
 speculative decoding. It speaks the existing server protocol; OpenAI and Anthropic APIs and the web app remain
 in `serve/server.py`. `--parallel`, `--conversation-cache-mib` and `--vram-reserve-mib` can be written by setup.
-`--vision yes` builds the existing image encoder with Metal and uses the family's projector. The encoder builds
-on the validation Mac; real-image inference with these families is not validated. GLM uses native KDA,
+`--vision yes` builds the picture reader, PolyStrata's own vision tower with Metal kernels (no llama.cpp in it),
+and uses the family's projector. It reads Qwen3.6's, Gemma 4's and MiniCPM-V 4.7's pictures on the GPU
+([Local validation](#local-validation) has what was measured). GLM uses native KDA,
 hyper-connections and sparse latent attention. DeepSeek uses native compression, indexer and attention kernels.
 
-The native implementation is in `metal/src/poly/`. It covers floating-point projections, quantized GGUF
+The native implementation is in `engine/metal/src/poly/`. It covers floating-point projections, quantized GGUF
 projections, expert routing, normalization and activation, attention with FP16/Q8 caches, rotary positions,
 convolution, and the recurrent delta network with speculative snapshots. The GGUF block decoders come from the
 same pinned ggml checkout as the CPU expert code. Where MetalPerformancePrimitives' `matmul2d` compiles (macOS 26
@@ -79,21 +79,29 @@ rows or more is first turned into fp16 once, and prompt attention is a flash-sty
 256 values. Otherwise the older kernels run. Decode attention splits a token's keys among up to 32 threadgroups
 and merges their results.
 
-On the M5 Ultra Mac Studio (thinking off, greedy, 200-token answers, medians of three runs taking turns with an
-older engine; the Mac was shared with other work):
+On an M5 Ultra, against the v0.1.45-poly.10 engine loaded at the same time and sent the same text: thinking off,
+greedy, answers of up to 200 tokens, 12 rounds taking turns with 3 seconds idle before each request; `--tail-skip 0
+--max-context 8192`, the expert profile in each model's pack, `--threads 10 --metal-optimize --metal-memory balanced`,
+the draft on. The two engines gave the same answer in every round. Each cell is the range and, in brackets, the median,
+in tok/s: prompt read / decode.
 
-| Model | Prompt tokens | Prompt read | Decode |
-|---|---:|---:|---:|
-| LFM2.5 UD-Q3_K_XL | 30 | | 153 tok/s |
-| | 1,786 | 3,650 tok/s | 144 tok/s |
-| | 3,680 | 4,294 tok/s | 136 tok/s |
-| | 6,829 | 4,357 tok/s | 121 tok/s |
-| Qwen3.6 UD-Q2_K_XL | 32 | | 134 tok/s |
-| | 1,798 | 2,700 tok/s | 109 tok/s |
-| | 3,768 | 2,978 tok/s | 97 tok/s |
-| | 7,217 | 2,738 tok/s | 81 tok/s |
+| Model | Prompt tokens | This release | v0.1.45-poly.10 |
+|---|---:|---|---|
+| Qwen3.6 UD-Q2_K_XL | 31 | decode 123.9-138.2 (135.2) | decode 125.9-145.0 (137.1) |
+| | 670 | 1,485-1,703 (1,523) / 118.5-129.9 (124.4) | 1,438-1,623 (1,482) / 110.0-129.8 (123.8) |
+| | 1,797 | 2,586-2,721 (2,598) / 110.4-130.1 (121.1) | 2,521-2,703 (2,553) / 111.3-127.2 (119.3) |
+| | 3,767 | 2,947-3,065 (3,004) / 95.6-101.9 (98.8) | 2,970-3,045 (2,993) / 95.3-99.8 (98.0) |
+| | 7,216 | 2,744-2,772 (2,755) / 79.8-89.4 (81.5) | 2,710-2,758 (2,732) / 77.3-89.0 (81.9) |
+| LFM2.5 UD-Q3_K_XL | 29 | decode 152.2-156.7 (154.9) | decode 152.9-156.8 (154.9) |
+| | 643 | 1,844-2,076 (1,884) / 147.2-160.1 (149.7) | 1,810-2,114 (1,890) / 147.6-162.0 (149.8) |
+| | 1,785 | 3,197-3,688 (3,458) / 144.0-157.3 (148.2) | 3,414-3,727 (3,458) / 143.7-158.4 (148.1) |
+| | 3,679 | 4,192-4,489 (4,280) / 133.0-137.7 (135.2) | 4,122-4,350 (4,257) / 134.9-137.6 (135.5) |
+| | 6,828 | 4,361-4,494 (4,422) / 120.9-126.3 (122.8) | 4,329-4,444 (4,417) / 121.2-126.4 (122.5) |
 
-Other Apple GPUs have not been measured.
+The two engines read and write at about the same speed on this Mac (their ranges overlap). Requests sent back to back, with no
+idle time between them, read the prompt at one of two levels depending on what the GPU did just before: the 1,797-token
+prompt jumped between about 2,900 and about 3,850 tok/s, and both engines landed on the slower level as often. The table
+uses the reads after an idle pause for that reason. Other Apple GPUs have not been measured.
 
 For these checks, add `-DSTRATA_METAL_POLY=ON` to the engine build below and run `ctest -L poly`. Tests include
 CPU-reference kernel comparisons, small generated GGUF fixtures for all five architectures, graph replay,
@@ -125,7 +133,7 @@ Compatible Qwen35MoE models automatically use Q8 KV caching. No optimization fla
 - Automatic KV selection uses Q8 when the model is Qwen35MoE with compatible head geometry,
   otherwise FP16. `--poly-kv q8_0` explicitly selects Q8; `--poly-kv fp16` selects FP16.
   Direct engine launches use `--kv` for these overrides.
-  Q8 is supported for the Qwen35MoE families `qwen36`, `ornith`, `tiel` and `minicpmv`.
+  Q8 is supported for the Qwen35MoE families `qwen36`, `ornith`, `tiel` and `minicpmv`, and for `qwen4` (Qwen4-35B-A3B).
   Other architectures reject Q8 rather than silently substituting a format.
 
 Setup uses explicit command-line choices first, then saved explicit settings, then these defaults.
@@ -147,6 +155,71 @@ both old and replacement buffers. If that cannot fit, the request reports an all
 does not silently shorten the selected context. Explicit `--kv-whole` still allocates the full KV
 capacity. A frozen expert split is never resized to make room for KV growth.
 
+### Qwen4-35B-A3B and `run-qwen4.sh`
+
+`terminal/tools/run-qwen4.sh` starts `Qwen4-35B-A3B` on a Mac with one command, for chat and agent apps such as Linger.
+It reads how much unified memory the Mac has and picks the settings for it:
+
+```sh
+./terminal/tools/run-qwen4.sh --model ~/models/qwen4-gsq-rco-iq3_xxs --mode linger
+```
+
+`--dry-run` prints the chosen tier, the server's config and the engine's options, and writes and starts nothing.
+`--help` lists every option. The launcher is opt-in: setup does not use it.
+
+What `--mode linger` picks:
+
+| Unified memory | Context | Slots | Attention cache | Speed-ups that change answers |
+| --- | --- | --- | --- | --- |
+| 18 GB or less | 24,576 | 2 | BasinKV with QSA (pool 384 MiB), fp16 snapshots | on |
+| 19 to 47 GB | 32,768 | 2 | BasinKV with QSA (pool 512 MiB at 24 GB or less, else 768), fp16 snapshots | on |
+| 48 to 95 GB | 65,536 | 4 | whole Q8_0 cache in memory (`--kv-whole --kv q8_0`) | off |
+| 96 GB or more | 131,072 | 8 | whole Q8_0 cache in memory (`--kv-whole --kv q8_0`) | off |
+
+Below 32 GB the launcher also reads the PLE table straight from disk (`--ple-direct`), reads prompts 256 tokens at a
+time and passes `--defer-rank 0`; it passes `--partial-window 4` at 24 GB or less with the speed-ups on, and
+`--window 2` otherwise. From 32 GB it maps the PLE table (`--ple-mmap`) and omits `--prompt-batch` unless you
+pass one. With `--prompt-batch` omitted, `STRATA_METAL_AUTOTUNE` on, Metal optimization on, at least 4096
+tokens of context and the small-RAM cap inactive, Apple10 Macs with at least 64 GiB raise the default 1024 to
+4096 (passing `--prompt-batch 1024` or setting `STRATA_METAL_AUTOTUNE=0` keeps 1024).
+The tiers of 24 GB and more were sized from the memory rules and await measurements on those Macs.
+
+The launcher uses `terminal/data/draft_vocab.bin` by default on Macs with 24 GB of memory or less when
+available, and leaves it off at 32 GB and above. Pass `--draft-vocab` or `--no-draft-vocab`, or set
+`USE_DRAFT_VOCAB=1` or `0`, to override it. The flags take priority over that setting.
+The launcher leaves staging and expert aggregation to the engine unless you pass `--stage-fit`,
+`--no-stage-fit`, `--moe-agg` or `--no-moe-agg`. To fix the buffer size, use `--stage-mib N` with a
+positive number of MiB. The launcher rejects combining it with `--stage-fit`.
+
+Only on Apple M5 Ultra (when `STRATA_METAL_AUTOTUNE` is not disabled), the launcher supplies these values for
+unset variables. It preserves explicit values, including zero. The thresholds leave both dense and MoE INT8
+computation off by default.
+
+- `STRATA_METAL_DENSE_I8_MIN_N=256` and `STRATA_METAL_DENSE_I8_MIN_K=512`
+- `STRATA_POLY_MTP_WINDOW=4` and `STRATA_METAL_MOE_DQ_MIN_ROWS=640`
+
+When parking conversations, `strata-poly` reserves 1/16 of unified memory on Apple Silicon Macs below
+32 GiB, with a minimum of 512 MiB. A 16 GiB Mac reserves 1024 MiB. Other hosts and Macs with unknown
+memory keep the 2560 MiB default. Set `--conversation-cache-min-free-mib N` to override it.
+
+Options that change the choice: `--batch N` (0 or 1: one slot), `--context N`, `--prompt-batch N`, `--window N`,
+`--ple-direct` / `--ple-mmap`, `--basinkv` (BasinKV on any Mac), `--lossless` (no speed-ups that change answers),
+`--force-fast` (the speed-ups on 48 GB and more too), `--dflash2 PATH` (the DFlash2 drafter; one slot unless `--batch`
+is given), `--mmproj PATH` (pictures, with `strata-vision` next to `strata-poly` or `POLYSTRATA_VISION_BIN`),
+`--snap-dtype`, `--conv-cache-mib`, `--shared-prefix-mib`, `--reasoning-budget` and `--trace` (TTRACE events for
+`GET /v1/trace`). `--mode multi`, `linger-batch2`, `single` and `single-lossless` are fixed presets; `--help` says
+what each one passes.
+
+The launcher sets `STRATA_METAL_IQ3S_K1=1`, `STRATA_NEON_DOT_ROWS=1` and `STRATA_METAL_GR_FUSED=1` in every mode, and
+`STRATA_METAL_STAGE_SORT=1` and `STRATA_METAL_STAGERS=8` in the two Linger modes. Set any of them to `0` before
+starting to turn it off. Before it starts the server, it builds the optional `_fast_stream` extension when the Mac has
+a C compiler (`terminal/serve/build_fast_stream.py`); without one, the server streams through plain Python as before.
+A `strata-poly` that does not know `--basinkv-pool-mib` gets the BasinKV options without it.
+
+The engine's PLE table switches: `--ple-direct` reads the table's rows from disk, `--ple-mmap` maps the table (the
+default). `STRATA_PLE_DIRECT=1`, `0` or `auto` sets the same when no flag is given; `auto` reads from disk when the
+Mac's memory is less than the table plus 8 GiB.
+
 ### Additional Qwen and ready-pack choices
 
 `qwen`, `swift`, `coder`, `unsloth` and `nvfp4` use the original `strata` Metal engine. This includes
@@ -162,16 +235,21 @@ match ggml's decoder for 1, 4 and 8 tokens. Neither published NVFP4 pack has bee
 
 `qwen36-strata` selects the separate `strata-q36` Metal executable, including UD-Q4_K_XL, UD-Q6_K_XL and Q8_0.
 It keeps the original driver's MTP, parallel sessions, hybrid CPU experts and server protocol. A build-time
-adapter reads `src/qwen35/q36_engine.cu`, emits Metal kernels and substitutes native dispatch calls. CUDA-only
+adapter reads `engine/src/qwen35/q36_engine.cu`, emits Metal kernels and substitutes native dispatch calls. CUDA-only
 fused optimizations use equivalent unfused operations. This path is distinct from `qwen36` on `strata-poly`.
 Its generated model tests compare graph/plain/MTP generation, hybrid MTP, conversation replay and two parallel
-MTP slots. Reference checks cover recurrent state updates and split-K attention. Actual Qwen3.6 weights
-have not been validated on Metal.
+MTP slots. Reference checks cover recurrent state updates and split-K attention.
+
+Earlier Mac builds of `strata-q36` gave 0 for every routed expert, so only the shared expert reached the output. With
+that fixed, the real UD-Q4_K_XL file writes the same tokens as `qwen36` on strata-poly (greedy, a 40-token prompt, 64
+tokens). It is experimental on a Mac. The warm-up before the first answer took 0.5 seconds, and the first start of a
+newly built engine takes about 20 seconds more while Metal compiles its shaders. For Qwen3.6 on a Mac the `qwen36`
+family (strata-poly) is the one to install.
 
 On the M1 Pro validation machine, GLM's generated in-file draft executes through the existing speculative
 protocol. DeepSeek's generated prompt crosses its 128-token compression boundary and restores a parked
 conversation. These checks establish execution and state handling, not output quality on the published models.
-Run the full native regression with `ctest --test-dir build-metal --output-on-failure`; individual groups use
+Run the full native regression with `ctest --test-dir engine/build-metal --output-on-failure`; individual groups use
 `ctest -L poly`, `ctest -L q36`, and the `nvfp4_parity` / `ready_stream` tests.
 
 ### LFM2.5 real-weight smoke test
@@ -244,65 +322,56 @@ rule.
   together, so the SSD reads an expert with one request. On the 32 GB M4 that is about 17% faster decoding and 30% faster prompts
   with the same tokens. Setup writes it only when the disk has room for it plus 10 GB, otherwise it warns, and it does not write
   it on a Mac with 96 GB or more.
-- Setup configures such a Mac without the draft layer (one token per step is faster there). A streaming Mac with 96 GB or more
-  keeps the draft layer and writes `--spec 3`.
+- Setup skips the MTP draft layer on such a Mac. DFlash2 is still available for compatible packs. If neither drafter is
+  available, the model generates one token per step. A streaming Mac with 96 GB or more keeps the MTP layer and writes `--spec 3`.
 - Prompts stream in chunks of 4096 on a streaming Mac with 96 GB or more, and 1024 on a smaller one. `STRATA_METAL_PROMPT_CHUNK=N`
   sets it.
 - The model's file must be on the internal SSD. An external disk is untested and likely much slower.
 
 ## Install
 
-For everyday use follow [the app or Terminal installation](INSTALL.md). The commands below are the source installation, which
-builds the Metal engine locally.
+Setup builds the Metal engine on your Mac:
 
 ```sh
-git clone https://github.com/Niko1221/Strata && cd Strata
-./setup.sh                 # asks the size; --yes takes the recommended answers
+git clone https://github.com/simplexai-labs/PolyStrata && cd PolyStrata
+./setup.sh                 # asks the model and size; --yes takes the recommended answers
 ```
 
 What the first run does (each step is skipped when it is already done):
 
 1. **Python.** It needs Python 3.10 or newer, but macOS ships 3.9. If that is all your Mac has, `setup.sh` downloads a standalone
-   Python 3.12 (25 MB, pinned by SHA-256) into `.python`. No sudo, no Homebrew.
+   Python 3.12 (25 MB, pinned by SHA-256) into `terminal/.python`. No sudo, no Homebrew.
 2. **Checks your Mac:** the chip, the memory, the macOS version, the Command Line Tools and the free disk.
-3. **Python packages** into `.venv`. CMake and Ninja come from pip too, installed just before the build.
-4. **Builds the engine** (`build-metal/strata`) with Apple's metal-cpp headers (pinned by SHA-256).
+3. **Python packages** into `terminal/.venv`. CMake and Ninja come from pip too, installed just before the build.
+4. **Builds the engine** (`engine/build-metal/strata`) with Apple's metal-cpp headers (pinned by SHA-256).
 5. **Downloads the model.** The download resumes if interrupted. `--gguf-dir` uses files you already have.
-6. **Prepares the model:** the pack (seconds) and the MTP draft layer (about 5 GB of the original checkpoint). On a Mac that
-   streams, the experts' copy takes the draft layer's place (about 3 minutes on the M4).
-   For UD-Q4_K_XL and UD-IQ4_XS-v31 it also downloads the DFlash2 drafter (0.34 GB, from Strata's signed update feed): the server then drafts
-   with DFlash2 instead of the MTP layer (`--spec 6`, `--draft-conf 0.7`; Apache-2.0, a copy of incoai/Qwen3.8-Flash-Next-DFlash2 that Strata
-   tuned, notice in `data/dflash2-tuned/`). With no internet the download is skipped without a word and the MTP runs as before;
-   `./setup.sh --setup` fetches it later. IQ3_S and the other sets keep the MTP.
-7. **Writes `strata-<model>.json` and `run-<model>.sh`, then starts the server.**
+6. **Prepares the model.** Setup makes the pack (seconds) and prepares the MTP draft layer where it fits (about 5 GB of the
+   original checkpoint). A streaming Mac below 96 GB skips MTP and makes the experts' copy (about 3 minutes on the M4).
+   Auto also fetches DFlash2 for compatible Qwen3.8-Flash-Next packs. Q2_0 and IQ3_XXS get the stock drafter (1.2 GB).
+   UD-Q4_K_XL and UD-IQ4_XS-v31 prefer the tuned drafter (0.34 GB from the Strata project's signed update feed) and can use the stock drafter
+   if the tuned one is unavailable. The tuned drafter uses `--spec 6` and `--draft-conf 0.7`. It is based on
+   incoai/Qwen3.8-Flash-Next-DFlash2 and licensed under Apache-2.0. IQ3_S selects MTP.
+   If DFlash2 is missing, the server uses MTP when it is available. `./setup.sh --setup` can fetch the drafter later.
+   [DFlash2 license notice](../terminal/data/dflash2-tuned/NOTICE.md)
+7. **Writes `strata-<model>.json` and `run-<model>.sh` in `terminal/`, then starts the server.**
 
-After that, `./setup.sh` or `./run-q2_0.sh` starts the model directly. The server is the same as on a PC: the OpenAI-compatible
-API on `http://127.0.0.1:8080/v1`, the Anthropic API on `/v1/messages`, and the chat page on `http://127.0.0.1:8080/`.
+After that, `./setup.sh` or the model's `terminal/run-<model>.sh` starts it directly. The server is the same as on a PC: the OpenAI-compatible
+API on `http://127.0.0.1:8080/v1`, the Anthropic API on `/v1/messages`, and the Monitor page on `http://127.0.0.1:8080/`.
+`python polystrata.py --list-models` in the PolyStrata folder lists the installed models, as on a PC.
 
 | Option | Meaning |
 | --- | --- |
-| `--model Q2_0\|IQ3_XXS\|IQ3_S\|UD-Q4_K_XL\|UD-Q5_K_XL\|UD-Q6_K_XL\|Gyro-S\|Gyro-M` | The pack. The `UD-` files are Unsloth's. |
-| `--family qwen\|unsloth\|gyro` | The model family. |
+| `--list-models` | Every family and size setup offers on a Mac, and exit. |
+| `--family NAME --model QUANT` | The model and its size, as `--list-models` names them. For Qwen3.8-Flash-Next: `Q2_0`, `IQ3_XXS`, `IQ3_S`, Unsloth's `UD-Q4_K_XL` / `UD-Q5_K_XL` / `UD-Q6_K_XL` (`--family unsloth`) and `Gyro-S` / `Gyro-M` (`--family gyro`). |
 | `--vision yes\|no\|gpu\|cpu` | Picture reader. |
 | `--context N`, `--port`, `--host`, `--api-key` | Server settings. |
 | `--draft-vocab`, `--no-browser` | Draft vocabulary; do not open the browser. |
 | `--data-dir`, `--models-dir`, `--gguf-dir` | Where files go, or where yours are. |
-| `--setup`, `--no-start`, `--check`, `--build` | Choose another model or settings; install only; only check the Mac; build the engine again. |
+| `--setup`, `--no-start`, `--check`, `--build`, `--update` | Choose another model or settings; install only; only check the Mac; build the engine again; update without starting. |
 
-### The desktop app and `strata launch` on a Mac
-
-The app and `strata launch` build nothing. The Metal engine comes ready-made as an engine component, from the update feed or
-inside the app's installer. The model install is `setup.py` in its Control mode (`STRATA_CONTROL_INSTALL=1`). It downloads, or
-uses with `--gguf-dir`, and prepares the model files, and writes a run config whose engine is `component:strata-engine`. It does
-not run `engine/metal/setup_mac.py`, needs no Command Line Tools, and writes the same Metal flags.
-
-The model list and the recommendation judge a Mac by its unified memory with the rules of `terminal/strata_control/mac_fit.py`, the module
-`setup_mac.py` uses too. Q2_0, IQ3_XXS, IQ3_S and the Gyro packs are offered. Unsloth's many-shard files need the source
-installer's repack for now. A pack that does not stay in memory is listed as "read from the SSD", and a Mac under 16 GB of unified
-memory is told the model does not fit.
-
-The ready-made Mac engine is in the app and in the Terminal's engine component, not in the release zips. The zips (for
-`START-HERE.bat` and `setup.sh`) have no Mac engine: `./setup.sh` builds it.
+The model list and the recommendation judge a Mac by its unified memory with the rules of
+`terminal/strata_control/mac_fit.py`. A pack that does not stay in memory is read from the SSD, and a Mac under 16 GB of
+unified memory is told the model does not fit.
 
 ## Defaults and options
 
@@ -312,6 +381,14 @@ code +2.5%, JSON +16.7%, agent turn +4.9%; Q2_0 story +0.4%, code +11.5%, JSON +
 JSON +9.3%, agent turn +12.5%; the other sets are not measured),
 and the Q8_0 hyper-connection read. `STRATA_HC_Q8=0` in the config's `env` gives the exact BF16 read. The Mac engine is
 deterministic: two runs give identical numbers.
+
+### Longer context (`--rope-scaling`)
+
+`--rope-scaling linear|yarn` with `--rope-scale`, `--rope-freq-scale` and the `--yarn-*` options changes the RoPE table of the
+attention, as on a PC. Flash-Next is trained to 262,144 tokens: `--context 524288 --rope-scaling yarn --rope-scale 2` gives it
+512K. The table keeps the model file's frequency base, and the engine logs the table it built (`rope scaling yarn in the window
+table: ...`). Without `--rope-scaling` the table is the original one, bit for bit. The DFlash2 drafter keeps its own unscaled
+table: it only proposes tokens, so the scaling changes how many it gets accepted, not the output.
 
 ### Gyro-S and Gyro-M (agentionai's trellis experts)
 
@@ -327,7 +404,7 @@ checks the decoder against the format definition and the expert kernels against 
 
 ## Measured (M5 Max, 128 GB)
 
-**Measured on:** Apple M5 Max, 128 GB, macOS 27.2, Qwen3.8-Flash-Next packs, greedy, 200 generated tokens, Strata engine version
+**Measured on:** Apple M5 Max, 128 GB, macOS 27.2, Qwen3.8-Flash-Next packs, greedy, 200 generated tokens, PolyStrata engine version
 not recorded. Decode tok/s for a short question and a story ("prompt1 / story").
 
 | | Q2_0 | IQ3_XXS | IQ3_S |
@@ -389,14 +466,16 @@ from each other: top-1 agreement 95.4% against 95.8%, mean KL 0.0207 against 0.0
 The first request after a model loads also waits once while the engine builds its prompt kernels. On one M2 Ultra (a user's report,
 #5369) the first word came after about 20 seconds, 9.2 s of it for the kernels; later requests started in under a second.
 
-- **Images (vision):** on by default. The app and the Terminal use the `strata-vision` that sits beside `strata` in the engine
-  package; `./setup.sh` builds it and asks "Should the model also read images?" (default yes). With `--gpu` it reads on the Mac's
-  GPU (ggml's Metal backend), without it on the CPU. A Mac always gets the GPU reader, whatever its memory. The footprint is about
-  1.18 GB on the GPU and 1.05 GB on the CPU. `--vision cpu` is still allowed and prints a note. The CPU reader is slow because
-  ggml has no vector kernel for BF16 on ARM. If the GPU reader cannot start, the server prints one line and starts it on the CPU.
-  Checked on one Mac mini M4 only; the M5 Max is untested for pictures.
+- **Images (vision):** on by default. `./setup.sh` builds the picture reader, `strata-vision`, beside the engine and asks
+  "Should the model also read images?" (default yes). The reader is PolyStrata's own vision tower (`terminal/tools/vision/own`)
+  with Metal kernels for the Qwen models', Gemma 4's and MiniCPM-V 4.7's towers; no llama.cpp or ggml is built into it. With
+  `--gpu` it reads on the Mac's GPU, without it on the CPU, from the same program. A Mac always gets the GPU reader, whatever its
+  memory. `--vision cpu` is still allowed and prints a note (M5 Ultra, Qwen3.6's projector, a 256-token picture: 0.85 s on the
+  CPU, 0.03 s on the GPU). If the GPU reader cannot start, the server prints one line and starts
+  it on the CPU. The tower's measurements on an M5 Ultra are under [Local validation](#local-validation).
 
-  **Measured on:** Mac mini M4, 32 GB, Qwen3.8-Flash-Next BF16 projector.
+  **Measured on:** Mac mini M4, 32 GB, Qwen3.8-Flash-Next BF16 projector, with the earlier reader (llama.cpp's mtmd on ggml's
+  Metal backend; it took about 1.18 GB on the GPU and 1.05 GB on the CPU).
 
   | Picture | GPU reader | CPU reader |
   | --- | --- | --- |
@@ -408,9 +487,12 @@ The first request after a model loads also waits once while the engine builds it
 - **Several requests at once.** `--parallel N` keeps N sequences side by side in the engine, each with its own running state and K/V (0.65 GB each at a 36,864-token context). Measured on an M5 Max with IQ3_S, the MTP draft layer and `--spec 2`, N requests of 150 tokens sent at the same time, tokens a second over all of them: 1 request 85, 2 requests 95 to 102, 3 requests 115, 4 requests 119 to 125. One request alone decodes at 96 to 100; with 2, 3 and 4 at once each decodes at 53 to 61, 41 to 48 and 32 to 40. The engine uses 8.3, 12.0, 14.0 and 16.0 GB for 1 to 4.
 - **Not ported:** the control vector (`--control-vector-scaled`) and the PC tuning (`--calibrate`).
 - **Streaming** is measured at 32 GB only.
-- **Families:** the original Qwen3.8-Flash-Next, Unsloth's UD-Q4/Q5/Q6_K_XL and agentionai's Gyro-S are measured. Setup repacks
-  Unsloth's shards into one file for the GPU; a Gyro file is used as it is. The Swift and Coder releases are not set up on Mac
-  yet, and Qwen3.6 does not run on the Mac engine.
+- **Families:** every installer choice is offered ([model coverage](#model-coverage)). On the original engine the original
+  Qwen3.8-Flash-Next, Unsloth's UD-Q4/Q5/Q6_K_XL and agentionai's Gyro-S are measured; setup repacks Unsloth's shards into one
+  file for the GPU, and a Gyro file is used as it is. Qwen3.6, LFM2.5 and Inkling 2 Mini run on strata-poly's Metal engine as a beta (measured
+  in [model coverage](#model-coverage), Inkling 2 Mini in [its page](models/inkling.md)); Qwen3.6 also runs on `strata-q36` (`qwen36-strata`), experimental
+  ([Additional Qwen and ready-pack choices](#additional-qwen-and-ready-pack-choices)). The other newly ported paths (Swift, Coder, NVFP4, GLM, DeepSeek and the rest) have
+  not run on a Mac with their real weights.
 
 ### Quality
 
@@ -463,9 +545,9 @@ that answer, shows the GPU temperature from the HID sensors where it has them, a
 The standalone checks generate their own inputs and do not need model files or metal-cpp:
 
 ```sh
-cmake -S metal -B build-metal-check -DCMAKE_BUILD_TYPE=Release
-cmake --build build-metal-check -j 4
-ctest --test-dir build-metal-check --output-on-failure
+cmake -S engine/metal -B engine/build-metal-check -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build-metal-check -j 4
+ctest --test-dir engine/build-metal-check --output-on-failure
 ```
 
 CTest registers the memory-budget check and kernel parity checks, and serializes GPU tests even with `ctest -j`.
@@ -478,15 +560,49 @@ Pipeline handles share ownership across copies and release the native Metal pipe
 away. This avoids retaining every compiled pipeline after a model context is destroyed. `pipeline_lifetime`
 checks dispatch through a surviving copy and release of the last owner; it is not a throughput benchmark.
 
+### Local validation
+
+On an M5 Ultra. A setup from scratch with the model files already on the disk (nothing downloaded) and pictures on took
+43 to 51 seconds, and `python polystrata.py --list-models` then listed the model:
+
+```sh
+./setup.sh --family qwen36 --model UD-Q2_K_XL --gguf-dir <folder with the files> --vision yes --yes --no-start
+```
+
+`python polystrata.py benchmark --model <name>` on that config (setup's defaults for Qwen3.6 UD-Q2_K_XL, which include
+`--tail-skip 6`): a 21-token prompt, first token after 0.23 seconds and the answer at 148 tok/s; a 2,981-token prompt,
+read at 3,890 tok/s and the answer at 117 tok/s. The engine speeds against v0.1.45-poly.10 are in
+[model coverage](#model-coverage).
+
+Through the server with Qwen3.6 UD-Q2_K_XL, the answer about a screenshot of code gave the numbers in it, and a photo was
+described correctly.
+
+Pictures on the Metal tower against the Metal reader of v0.1.45-poly.10 (llama.cpp's mtmd on ggml's Metal backend), on
+the GPU: a picture of 992 tokens, a 1600x1200 photo and a 1024x1024 picture, the time of each picture's second read in
+milliseconds, the peak memory from `/usr/bin/time -l`, 3 rounds taking turns.
+
+| Model | This reader | v0.1.45-poly.10 |
+| --- | --- | --- |
+| Gemma 4 | 922 / 675-677 / 238-239 ms, peak 993 MiB | 963-965 / 721-722 / 271 ms, 1,806 MiB |
+| MiniCPM-V 4.7 | 174-175 / 174-175 / 134 ms, 1,596 MiB | 276-277 / 276 / 198 ms, 1,680 MiB |
+| Qwen3.6 | 816-819 / 591-592 / 141 ms, 758-793 MiB | 898 / 672 / 234 ms, 1,567-1,584 MiB |
+
+The reader now reads the weights in place from the mapped mmproj file. macOS can drop those pages and read them again,
+so they do not count in the process's memory.
+
+`tools/packaging/mac/build_engine.sh --version 0.1.63` made a Mac engine package of 6.8 MiB in 41 files that needs
+macOS 15.0 or newer. These are checks on one Mac, not a quality evaluation.
+
 ## How it works
 
-The code is in `metal/` (the engine's side in `engine/metal/src/engine`, the kernels in `engine/metal/kernels`).
+The code is in `engine/metal/` (the engine's side in `engine/metal/src/engine`, the kernels in `engine/metal/kernels`).
 
 - **Host code:** the PC host code compiles unchanged for macOS. `engine/metal/include/metal_compat` maps the CUDA runtime calls it makes
   onto a small Metal runtime (`engine/metal/src/gpu`).
 - **Decode and prompt work** run in Metal kernels: one command buffer per verify window, experts read in place from the mapped
   model file, hyper-connections, GDN state and QSA attention on the GPU, and a whole MTP draft round in one command buffer.
-- **The PC builds are byte-identical** with this code present. Every shared file's change is behind `STRATA_GPU_METAL` or `__APPLE__`.
+- **PC paths stay separate:** every shared file's change is behind `STRATA_GPU_METAL` or `__APPLE__`, and the Metal build has
+  its own CMake project. Whether PolyStrata's PC builds come out byte-identical with this code present was not measured.
 
 ## History / older measurements
 
@@ -533,3 +649,126 @@ and ALU, not by memory. The prompt kernels run 68 ms a layer against 62 ms for I
 | CUDA GPU experts -> CUDA CPU experts (noise floor) | 95.80% | 0.0186 | 0.195 | 4.462 / 4.477 |
 | CUDA GPU experts -> Mac | 95.46% | 0.0207 | 0.241 | 4.486 / 4.477 |
 | CUDA CPU experts -> Mac | 95.38% | 0.0187 | 0.272 | 4.486 / 4.462 |
+
+### Partial-cache `strata-poly` decode controls
+
+- **Adaptive wider window on partial-cache Macs (`--partial-window N`, `0` = off, `3..8`):** Opt-in. On
+  partial-cache Metal unified memory, `--window` defaults to `2` to keep snapshot memory and CPU misses low
+  (override with `--window N` or `STRATA_AUTO_WINDOW=0`). `--partial-window N` widens the verify window to
+  `N` (clamped to `4` on non-spread recurrent models) so conversation repeats (`--lookup`, on by default) can
+  speculate up to `N` tokens while MTP drafting starts at `2` per answer, widens toward `min(N, 4)` after
+  consecutive full accepts, and backs off to `2` if acceptance drops or CPU cold-expert misses spike.
+- **16-bit rollback snapshots (`--snap-dtype f32|fp16|bf16`):** Opt-in (default `f32`, byte-identical).
+  Halves speculative GDN rollback snapshot VRAM; `fp16` auto-switches permanently to `bf16` on overflow with
+  zero reallocation. Recommended alongside `--partial-window`.
+- **Direct Metal doorbell chunking (`STRATA_METAL_BELL_DIRECT`):** On by default for Qwen4 when
+  `--defer-rank >= 0` on eligible unrecorded calls, including BasinKV with UVA. Set
+  `STRATA_METAL_BELL_DIRECT=0` to turn it off.
+- **Expert profile blending (`terminal/tools/blend_poly_profile.py`):** To extract what a workload run added
+  to a base `--expert-profile` file and blend it with a chosen weight, use
+  `python terminal/tools/blend_poly_profile.py delta ...` and `blend ...` (write to a new file while the
+  server is stopped).
+
+### Automatic Metal tuning for `strata-poly`
+
+At startup, the engine reports the GPU family, core count and memory. It uses the core count to choose
+how much work to give each group of GPU threads. `STRATA_METAL_AUTOTUNE` defaults to `1`. Set it to `0`
+to turn off automatic feature selection. Individual settings take priority. Automatic `prompt_batch=4096`
+on Apple10 Macs with at least 64 GiB of RAM also follows `STRATA_METAL_AUTOTUNE` when `--prompt-batch` is
+omitted; passing `--prompt-batch 1024` or setting `STRATA_METAL_AUTOTUNE=0` keeps `1024`.
+
+- `STRATA_METAL_SERVE_WARMUP` follows autotune. Set it to `0` to skip the one-token graph warmup before serving.
+- With `--metal-optimize` and autotune, `STRATA_METAL_ZERO_COPY_RES` lets the GPU work directly on pinned
+  residual rows during long prompts. The engine copies the rows if it cannot map them.
+- `STRATA_METAL_MUL_AT` groups cached experts even when their slots are apart. It follows optimized autotune.
+  `STRATA_METAL_DEDUP_256` allows up to 256 expert picks per group on Apple10 or, with autotune, on GPUs with
+  at least 16 cores. Set it to `0` for 64 picks.
+- `STRATA_METAL_PREFILL_FUSE` follows autotune. It sets the defaults for `STRATA_METAL_MM_16X32` on short
+  matrix products and `STRATA_METAL_GEMM_AUTO_TILE` on Apple10. `STRATA_METAL_GEMM64` selects Apple10
+  dense tiles when automatic tile selection does not apply. It follows MoE MPP or MPP verification.
+- `STRATA_METAL_IQ3S_K1` follows autotune for IQ3_S and IQ2_XXS experts. On Apple10, autotune also enables
+  `STRATA_METAL_IQ3_MMA` and `STRATA_METAL_Q8_KS4` for supported IQ3 and Q8_0 products.
+- On Apple10, `STRATA_METAL_MULR16=1` uses 16 rows for selected large Q8_0 and Q6_K matrices. This is the
+  autotuned default. Use `0` for eight rows or `all` to test every supported shape.
+- On Apple10, `STRATA_METAL_SMALL_N_MMVQ` selects vector products for small outputs during batched steps.
+  With autotune the output limit is 4096. Set it to `0` to disable it or supply a limit from 256 to 16384.
+- `STRATA_METAL_STEP_MOE_CARD=1` lets a 32-row step route experts on the GPU when all experts are cached
+  and the buffers fit. This option is off by default.
+- For tests, `STRATA_METAL_TEST_GPU_CORES` overrides the detected core count. Use a positive integer up to 512.
+
+### Long prompts on Metal
+
+With `--metal-optimize` and autotuning on, the engine can reuse weights across prompt batches.
+You can turn each feature off separately.
+
+- In balanced memory mode, `--stage-fit` sizes the staging buffer for uncached experts in the main
+  model. A larger draft layer does not increase the target. Use `--no-stage-fit` or
+  `STRATA_METAL_STAGE_FIT=0` to disable it. A positive `--stage-mib` overrides automatic sizing.
+- `--moe-agg` groups tokens from several batches by expert. Use `--no-moe-agg` or
+  `STRATA_METAL_MOE_AGG=0` to disable it. The two environment switches for these options take
+  priority over the matching flags.
+- The staging ring overlaps copying and computation. On Metal, the engine uses the first setting available
+  in this order. It checks `--stage-ring 0|1`, then `STRATA_METAL_STAGE_RING` (`0/1`, `off/on` or `false/true`),
+  then `STRATA_POLY_STAGE_RING` (`0/1`). Otherwise it follows Metal optimization, which is on by default.
+- `STRATA_METAL_MOE_AGG_WINDOW` defaults to 8192 tokens. Set it to `auto` for 16384 tokens on
+  Macs with at least 64 GiB of RAM and 8192 elsewhere. Fixed sizes run from 4096 to 32768 in
+  steps of 1024. `STRATA_METAL_MOE_DQ_MIN_ROWS` sets the minimum rows per expert for separate
+  dequantization. Positive values below 128 count as 128. Zero turns it off. With the setting
+  unset, the engine can time both paths when all experts are cached.
+- `STRATA_METAL_DQ_CACHE=0` disables the per-layer cache of dequantized weights.
+  `STRATA_METAL_DQ_CACHE_MIB` sets its size from 0 to 4096 MiB. The default is 64 MiB with up to
+  12 GiB of RAM, 96 MiB with up to 24 GiB and 128 MiB above that. `STRATA_METAL_DQ_CACHE_I8`
+  defaults to `1` and allows INT8 cache entries. It does not enable INT8 computation.
+- On Apple10, the engine checks the Metal 4 tensor layout before using Metal Performance
+  Primitives (MPP) for supported models with all experts cached. `STRATA_METAL_MOE_MPP=0`
+  disables this path.
+  For comparisons, `STRATA_METAL_MOE_MPP_TG=0` selects the earlier kernels and
+  `STRATA_METAL_MOE_MPP_COMBINE=0` separates the final sum. `STRATA_METAL_MPP_VERIFY=1`
+  also enables MPP for supported verification and dense products. `STRATA_METAL_MPP_MOE_MIN`
+  sets the minimum verification rows from 4 to 64, with a default of 8.
+- On Macs with SME2, `STRATA_METAL_SME_LONG=1` lets CPU and GPU experts run together for
+  long prompts. It defaults to off. For automatic CPU selection, `STRATA_POLY_SME_DISK_CAP`
+  limits disk-only experts per layer to 16 by default. `STRATA_POLY_SME_MAX_REQ` limits
+  the short-prompt policy to 1024 tokens by default. Zero removes that length limit.
+- `STRATA_METAL_BASINKV_QSA_PREFILL=1` turns on QSA-sparse BasinKV prefill for Qwen4. It selects past
+  cold blocks while keeping the sink, local context and current pack. It is off by default.
+
+### Optional INT8 prompt processing on Apple10
+
+Both modes are off by default. They require Metal 4 and Metal optimization. INT8 rounds
+weights and activations, so answers can change. Set either mode to `0` to turn it off.
+
+- `STRATA_METAL_DENSE_I8=row` uses one scale per row for dense projections. `1` also
+  selects `row`. Use `k256` for a separate scale per block of 256 input values.
+  The batch needs at least 128 rows. `STRATA_METAL_DENSE_I8_MIN_N` sets the minimum
+  output width and `STRATA_METAL_DENSE_I8_MIN_K` sets the minimum input width. Both
+  default to 1024. `STRATA_METAL_DENSE_I8_MAX_K` defaults to `0` (no extra limit).
+  Row mode supports input widths up to 131072.
+- `STRATA_METAL_DENSE_I8_XCACHE` defaults to `1`. Projections that share the same
+  input can reuse its INT8 copy. Set it to `0` to convert the input for each product.
+  The per-layer weight cache has its own switch, `STRATA_METAL_DQ_CACHE_I8`.
+- With `--moe-agg`, `STRATA_METAL_MOE_I8=row` (or `1`) uses per-row scales for the
+  gate, up and down projections of eligible experts. Use `gu` to keep the down
+  projection in FP16, or `k256` to use blocks of 256 for the down projection only.
+  Eligible INT8 batches take priority over automatic MPP routing.
+  `STRATA_METAL_MOE_I8_MIN_ROWS` defaults to 128 rows per expert. Positive values
+  below 64 count as 64. Zero disables the INT8 split.
+- For testing, `STRATA_METAL_DENSE_I8_FORCE=1` and `STRATA_METAL_MOE_I8_FORCE=1`
+  bypass the Apple10 check for their respective modes. Both default to `0`.
+  They still require a mode to be selected and Metal 4 matrix support.
+
+### Compare two builds on a 5,000-token prompt
+
+`tools/bench_m4_5k_prefill.py` runs one engine at a time. Stop any running `strata-poly` first.
+Use the same Qwen4 GGUF for both builds. For example, preview the two baseline cases with
+
+```sh
+python3 tools/bench_m4_5k_prefill.py --baseline-exe /path/to/old/strata-poly \
+  --candidate-exe /path/to/new/strata-poly --model /path/to/model.gguf \
+  --cases p0_base,p1_base --dry-run
+```
+
+Remove `--dry-run` to measure prompt and decode speeds, peak memory and token agreement.
+The default prompt uses synthetic token IDs. Pass `--tokens-file PATH` for your own IDs or
+`--tokenizer-dir DIR` with a `vocab.json` to encode the built-in document. Use `--list-cases`
+to see the other configurations. Each case clears inherited `STRATA_*` settings before applying its own.

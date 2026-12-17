@@ -20,6 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import setup  # noqa: E402
+from strata_control import driver_floor  # noqa: E402
 
 M = "3.0BIT"
 FILE = "GLM-5.3-Flash-GSQ-RCO-3.0bit-q4kattn.gguf"
@@ -171,8 +172,8 @@ class Config(unittest.TestCase):
             with mock.patch.object(sys, "executable", str(mine / "python")), \
                     mock.patch.object(setup.shutil, "which", lambda n: "/usr/bin/" + n), \
                     mock.patch.object(setup.Path, "home", lambda: Path(t) / "home"), \
-                    mock.patch.object(setup, "out", lambda c: "cmake version 3.31.6\n"), \
-                    mock.patch.object(setup, "run") as run:
+                    mock.patch.object(setup, "_tool_version", lambda path, name: (True, (3, 31, 6))), \
+                    mock.patch.object(setup, "run") as run:        # (find_tool asks each one for its version: they all "run" here)
                 self.assertEqual(setup.find_tool("cmake"), "/usr/bin/cmake")       # none of its own: PATH's
                 (mine / name).write_text("")
                 self.assertEqual(setup.find_tool("cmake"), str(mine / name))
@@ -200,8 +201,11 @@ class Config(unittest.TestCase):
             mine, name = Path(t) / "bin", "cmake" + (".exe" if setup.WIN else "")
             mine.mkdir()
             (mine / name).write_text("")
+            answers = [(False, ()), (True, (3, 31, 6))]        # it does not start; installed again, it does
             with mock.patch.object(sys, "executable", str(mine / "python")), \
-                    mock.patch.object(setup, "out", lambda c: ""), \
+                    mock.patch.object(setup.shutil, "which", lambda n: None), \
+                    mock.patch.object(setup.Path, "home", lambda: Path(t) / "home"), \
+                    mock.patch.object(setup, "_tool_version", lambda path, name: answers.pop(0)), \
                     mock.patch("importlib.metadata.version", lambda n: "3.31.6"), \
                     mock.patch.object(setup, "run") as run, \
                     mock.patch.object(setup, "say"):
@@ -231,6 +235,7 @@ class Main(unittest.TestCase):
         (self.t / "data").mkdir()
         (self.t / "data" / "expert-profile-glm.txt").write_text("3 0 7\n")
         (self.t / "data" / "expert-profile-glm-reap50.txt").write_text("3 1 5\n")
+        (self.t / "data" / "expert-profile-inkling-mini.txt").write_text("0 0 1\n")
         self.downloads, self.runs, self.verified, self.built = [], [], [], []
         self.portable = None
 
@@ -269,10 +274,14 @@ class Main(unittest.TestCase):
             return eng
 
         patches = [
+            mock.patch.dict(os.environ, {"STRATA_FEED_MODELS": "0"}),     # the signed feed's model list is not read
+            mock.patch.object(setup, "POLY_PREBUILT_URL", ""),           # no ready-made strata-poly to ask the release for (Windows)
+            mock.patch.dict(setup._CUDA12_FLOORS, clear=True),         # the CUDA 12 driver floor: not from the signed feed either
+            mock.patch.object(driver_floor, "from_feed", return_value=None),
             mock.patch.object(setup, "ROOT", self.t),
             mock.patch.object(setup, "WIN", win),
             mock.patch.object(setup, "GPU_PICK", None),
-            mock.patch.object(setup, "data_folder", lambda d: (self.t / "data", [])),
+            mock.patch.object(setup, "data_folder", lambda d, *a, **k: (self.t / "data", [])),
             mock.patch.object(setup, "installed_configs", lambda: []),
             mock.patch.object(setup, "gpus", lambda: found),
             mock.patch.object(setup, "amd_gpus", lambda *a: []),
@@ -282,7 +291,7 @@ class Main(unittest.TestCase):
             mock.patch.object(setup, "page_file_gb", lambda: 16.0),
             mock.patch.object(setup, "free_gb", lambda p: 500.0),
             mock.patch.object(setup, "pip_install", lambda *a, **k: None),
-            mock.patch.object(setup, "get_llama_cpp", lambda: self.t / "llama.cpp"),
+            mock.patch.object(setup, "get_llama_cpp", lambda: None),       # no llama.cpp tree, as setup has it without STRATA_GGML_DIR
             mock.patch.object(setup, "get_prebuilt", mock.Mock(side_effect=AssertionError("the Qwen engine"))),
             mock.patch.object(setup, "build_engine_poly", fake_build),
             mock.patch.object(setup, "download", fake_download),

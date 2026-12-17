@@ -47,7 +47,7 @@ class Update(unittest.TestCase):
             rc, pip, eng, dv, start, call, out = self.run_update([p])
         self.assertEqual(rc, 0)
         pip.assert_called_once()
-        eng.assert_called_once_with("URL")
+        eng.assert_called_once_with("URL", rebuild=False)
         dv.assert_called_once()
         self.assertEqual(dv.call_args[0][1], "en")                 # the model's own subset is kept
         start.assert_not_called()
@@ -61,17 +61,18 @@ class Update(unittest.TestCase):
                 rc, pip, eng, dv, start, call, out = self.run_update([p])
             self.assertIn("the engine was NOT", out)
             self.assertIn("Next step:", out)
-            self.assertNotIn("[ok] Strata is updated", out)
+            self.assertNotIn("[ok] PolyStrata is updated", out)
             with mock.patch.object(setup, "engine_version", return_value=(0, 1, 49, 2)):
                 rc, pip, eng, dv, start, call, out = self.run_update([p])
-            self.assertIn("Strata is updated (engine 0.1.49.2)", out)
+            self.assertIn("PolyStrata is updated (engine 0.1.49.2)", out)
 
-    def test_build_keeps_the_compiled_engine_path(self):
+    def test_build_compiles_the_installed_engine_again(self):
+        """#5214: --update --build used to skip the engine step; it now asks for the compile (rebuild=True)."""
         with tempfile.TemporaryDirectory() as d:
             p = self.config(Path(d))
             rc, pip, eng, dv, *_ = self.run_update([p], {"build": True})
         self.assertEqual(rc, 0)
-        eng.assert_not_called()
+        eng.assert_called_once_with("URL", rebuild=True)
         self.assertEqual(dv.call_args[0][1], "cjk")
 
     def test_nothing_installed(self):
@@ -96,6 +97,48 @@ class Update(unittest.TestCase):
         dv.assert_called_once()                                     # the real model is still refreshed
         self.assertIn("Qwen IQ3_S: up to date", out)
         self.assertIn("PolyStrata is updated", out)
+
+    def test_poly_404_deduplicated_across_multiple_models_and_warns_not_updated(self):
+        """#516: when multiple strata-poly configs share engine-poly/ and the latest release has no prebuilt for
+        this checkout's source, setup --update checks once (not N times) and warns instead of saying updated."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            eng = root / setup.ENGINE_POLY_DIR
+            eng.mkdir()
+            (eng / setup.POLY_EXE).write_text("old-poly", encoding="utf-8")
+            (eng / "BUILD.json").write_text(
+                json.dumps({"source": "release", "version": "0.1.66", "archs": [86], "src": "older"}),
+                encoding="utf-8",
+            )
+            cfgs = []
+            for name in ("qwen4", "qwen36", "gemma4"):
+                p = root / f"strata-{name}.json"
+                p.write_text(json.dumps({
+                    "model_name": name,
+                    "exe": str(eng / setup.POLY_EXE),
+                    "gpu": 0,
+                    "args": ["--model", f"{name}.gguf"],
+                }), encoding="utf-8")
+                cfgs.append(p)
+            a = mock.Mock(build=False, prebuilt="URL")
+            out = io.StringIO()
+            prebuilt = mock.Mock(return_value=False)
+            with mock.patch.object(setup, "ROOT", root), \
+                    mock.patch.object(setup, "pip_install"), \
+                    mock.patch.object(setup, "update_installed_engine"), \
+                    mock.patch.object(setup, "gpu_info", lambda i=None: {"arch": 86, "driver": "581.57"}), \
+                    mock.patch.object(setup, "source_hash", lambda parts: "newer01234567890"), \
+                    mock.patch.object(setup, "get_poly_prebuilt", prebuilt), \
+                    mock.patch.object(setup, "poly_tail_skip"), \
+                    mock.patch.object(setup, "poly_kv_whole"), \
+                    contextlib.redirect_stdout(out):
+                rc = setup.update_install(cfgs, a)
+        self.assertEqual(rc, 0)
+        self.assertEqual(prebuilt.call_count, 1, "should query prebuilt only once across 3 models sharing engine-poly/")
+        text = out.getvalue()
+        self.assertEqual(text.count("no ready-made strata-poly of this source"), 1)
+        self.assertIn("strata-poly was NOT updated", text)
+        self.assertNotIn("[ok] PolyStrata is updated", text)
 
     def test_installed_configs_lists_only_model_configs(self):
         with tempfile.TemporaryDirectory() as d:

@@ -39,7 +39,10 @@ PREVIEW_ARCHS = {"qwen35moe": "Qwen3.6-35B-A3B"}         # model families PolySt
 # (setup.py's POLY_GGUF_ARCHS lists the arch set; keep these values byte-identical to those titles so
 # resolve_custom_gguf can map a "family" verdict back to --family/--model)
 POLY_ARCHS = {"gemma4": "Gemma 4 26B-A4B", "glm5-next": "GLM 5.3 Flash", "glm5next": "GLM 5.3 Flash",
-              "deepseek4": "DeepSeek V4 Flash", "lfm2moe": "LFM2.5-24B-A2B", "flint": "Flint 40B-A2.5B"}
+              "deepseek4": "DeepSeek V4 Flash", "lfm2moe": "LFM2.5-24B-A2B", "flint": "Flint 40B-A2.5B",
+              "inkling2_loop": "Inkling 2 Mini", "inkling2": "Inkling 2 Mini"}
+# Qwen4-35B-A3B on strata-poly (distinguished from Qwen3.8-Flash-Next by embedding_length=2048, 40-41 blocks)
+SHAPE_ARCHS = {"q4_lite": "Qwen4-35B-A3B"}
 
 # the files setup installs: (family, model, ModelScope repository, file name prefix) - for --fingerprints
 KNOWN = [
@@ -82,6 +85,33 @@ def roles(tensors: list[dict]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in sorted(out.items())}
 
 
+def detect_qwen4_shape(arch: str | None, tensors: list[dict], meta: dict | None = None) -> str | None:
+    """Distinguish Qwen4-35B-A3B (q4_lite: n_embd=2048, 40 trunk layers + optional MTP layer 40) from
+    Qwen3.8-Flash-Next (flash_next: n_embd=2560, 48 layers) when both carry general.architecture='qwen4exp'."""
+    if arch != ARCH:
+        return None
+    embd = meta.get("qwen4exp.embedding_length") if isinstance(meta, dict) else None
+    blocks = meta.get("qwen4exp.block_count") if isinstance(meta, dict) else None
+    if embd is None or blocks is None:
+        max_blk = -1
+        for t in tensors:
+            name = t.get("name", "")
+            m = re.match(r"^blk\.(\d+)\.", name)
+            if m:
+                max_blk = max(max_blk, int(m.group(1)))
+            if embd is None:
+                dims = t.get("dims")
+                if name == "output_norm.weight":
+                    embd = int(dims[0]) if dims else int(t.get("elements") or 0) or None
+                elif name in ("token_embd.weight", "blk.0.attn_norm.weight") and dims:
+                    embd = int(dims[0])
+        if blocks is None and max_blk >= 0:
+            blocks = max_blk + 1
+    if embd == 2048 and blocks in (40, 41):
+        return "q4_lite"
+    return None
+
+
 def fingerprint(arch: str | None, tensors: list[dict]) -> dict:
     """What the comparison needs from a model's shards: architecture, tensor count, bytes, routed experts' bytes per
     quantization type and their bits per weight."""
@@ -93,13 +123,22 @@ def fingerprint(arch: str | None, tensors: list[dict]) -> dict:
         if qs.category(t["name"]) == "routed experts":
             experts[t["type"]] += t["bytes"]
             exp_e += t["elements"]
-    return {"arch": arch, "tensors": n, "bytes": total_b, "expert_bytes": dict(sorted(experts.items())),
-            "experts_bpw": round(8 * sum(experts.values()) / exp_e, 3) if exp_e else None,
-            "bpw": round(8 * total_b / total_e, 3) if total_e else None, "roles": roles(tensors)}
+    out = {"arch": arch, "tensors": n, "bytes": total_b, "expert_bytes": dict(sorted(experts.items())),
+           "experts_bpw": round(8 * sum(experts.values()) / exp_e, 3) if exp_e else None,
+           "bpw": round(8 * total_b / total_e, 3) if total_e else None, "roles": roles(tensors)}
+    shape = detect_qwen4_shape(arch, tensors)
+    if shape is not None:
+        out["shape"] = shape
+    return out
 
 
 def load_fingerprints(path: Path = FINGERPRINTS) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def header_rows(table: dict) -> dict:
+    """The rows read from the files' headers: not "_roles", nor the strata-poly sizes (poly_rows()), which carry names only."""
+    return {k: v for k, v in table.items() if not k.startswith("_") and v.get("engine") != "strata-poly"}
 
 
 def verdict(fp: dict, table: dict) -> tuple[str, str]:
@@ -108,15 +147,21 @@ def verdict(fp: dict, table: dict) -> tuple[str, str]:
     DeepSeek, LFM, Flint), "layout" (the same routed-expert
     layout as one: a fine-tune made with the same recipe, untested), "no" (PolyStrata cannot run it) or "untested"
     (naming the tensors whose quantization no file PolyStrata runs has for them)."""
-    known = {k: v for k, v in table.items() if not k.startswith("_")}
+    known = header_rows(table)
     if fp["arch"] in PREVIEW_ARCHS:
         return "family", (f"{PREVIEW_ARCHS[fp['arch']]} (architecture {fp['arch']!r}): PolyStrata runs it on its own "
                           "engine path in the NVIDIA (CUDA) and AMD (HIP) builds, not yet on Intel Arc (SYCL); setup "
                           "installs it with --family qwen36-strata, and with --family qwen36 on the strata-poly "
                           "engine")
     if fp["arch"] in POLY_ARCHS:
+        how = ("install it with setup's --custom-gguf <file> (a size setup does not offer becomes a size of its own)"
+               if POLY_ARCHS[fp["arch"]] == "Inkling 2 Mini" else "give its folder with --gguf-dir")
         return "family", (f"{POLY_ARCHS[fp['arch']]} (architecture {fp['arch']!r}): PolyStrata runs it on the "
-                          "strata-poly engine; give its folder with --gguf-dir")
+                          f"strata-poly engine; {how}")
+    if fp.get("shape") in SHAPE_ARCHS:
+        shape = fp["shape"]
+        return "family", (f"{SHAPE_ARCHS[shape]} (architecture {fp['arch']!r}, geometry {shape!r}): PolyStrata runs it "
+                          "on the strata-poly engine; install it with --family qwen4 or --custom-gguf <file>")
     if fp["arch"] != ARCH:
         return "no", f"not Qwen3.8-Flash-Next (architecture {fp['arch']!r}): PolyStrata runs only that model"
     exact = [k for k, v in known.items() if v["expert_bytes"] == fp["expert_bytes"] and v["bytes"] == fp["bytes"]
@@ -159,7 +204,36 @@ def make_fingerprints(out: Path) -> None:
         for r, ts in v.pop("roles").items():
             union[r] |= set(ts)
     table["_roles"] = {r: sorted(ts) for r, ts in sorted(union.items())}   # every quantization each tensor has
-    out.write_text(json.dumps(table, indent=1) + "\n", encoding="utf-8")
+    out.write_text(json.dumps({**table, **poly_rows()}, indent=1) + "\n", encoding="utf-8")
+
+
+def poly_rows() -> dict:
+    """(PolyStrata) every size of the strata-poly families as setup installs it, from setup.py's tables alone: the files, the bytes and SHA-256
+    setup pins for each, the repository and the architectures setup accepts for the family (POLY_GGUF_ARCHS, else qwen35moe).  No header
+    is read, so a row has no tensor count and no expert types: the Terminal knows these sets by their file names."""
+    sys.path.insert(0, str(ROOT))
+    import setup
+    rows = {}
+    for family, fam in setup.FAMILIES.items():
+        if fam.get("engine") != "poly":
+            continue
+        for model, d in setup.family_models(family).items():
+            files = [setup.model_file(fam, model, i) for i in range(1, setup.model_shards(fam, model) + 1)]
+            pins = {**fam.get("sha256", {}), **d.get("sha256", {})}
+            repo = re.match(r"https://huggingface\.co/([^/]+/[^/]+)/", d.get("hf", fam["hf"])).group(1)
+            rows[f"{family}/{model}"] = {"engine": "strata-poly", "archs": list(setup.POLY_GGUF_ARCHS.get(family, ("qwen35moe",))),
+                                         "files": files, "repo": repo,
+                                         "pins": {Path(f).name: list(pins[Path(f).name]) for f in files}}
+    return rows
+
+
+def write_poly_rows(out: Path) -> None:
+    """The table at `out` with its strata-poly rows made again from setup.py (the other rows as they are)."""
+    raw = out.read_bytes()
+    table = json.loads(raw.decode("utf-8"))
+    table = {k: v for k, v in table.items() if not (isinstance(v, dict) and v.get("engine") == "strata-poly")}
+    out.write_text(json.dumps({**table, **poly_rows()}, indent=1) + "\n", encoding="utf-8",
+                   newline="\r\n" if b"\r\n" in raw else "\n")       # the line ends the file has (the repository keeps this one with CRLF)
 
 
 def main() -> None:
@@ -167,9 +241,13 @@ def main() -> None:
     ap.add_argument("source", nargs="?", help="ms:owner/repo, hf:owner/repo, a URL, a .gguf file or a folder")
     ap.add_argument("variant", nargs="?", help="a variant name or glob (e.g. IQ3_S, UD-Q2_K_XL)")
     ap.add_argument("--fingerprints", metavar="OUT", help="read the files setup installs and write the table")
+    ap.add_argument("--poly-rows", metavar="TABLE", help="make the table's strata-poly rows again from setup.py (no download)")
     a = ap.parse_args()
     if a.fingerprints:
         make_fingerprints(Path(a.fingerprints))
+        return
+    if a.poly_rows:
+        write_poly_rows(Path(a.poly_rows))
         return
     if not a.source:
         ap.error("a source is needed")

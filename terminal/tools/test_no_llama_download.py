@@ -1,6 +1,6 @@
-"""OWN-1B: nothing downloads llama.cpp to build, package or install Strata.
+"""OWN-1B: nothing downloads llama.cpp to build, package or install PolyStrata.
 
-ggml (third_party/strata-ggml) and gguf-py (third_party/strata-gguf-py) are vendored at the llama.cpp pin; strata-vision is Strata's own reader since
+ggml (third_party/strata-ggml) and gguf-py (third_party/strata-gguf-py) are vendored at the llama.cpp pin; strata-vision is PolyStrata's own reader since
 0.2.16 (third_party/strata-llama only feeds its test oracles). This test reads the release scripts, Docker files, CI workflows and setup.py and fails when one of them fetches llama.cpp again or requires a checkout.
 The overrides (STRATA_GGML_DIR, LLAMA, GG, --llama, STRATA_GGUF_PY) stay for two releases and are allowed: they only POINT at a checkout.
 
@@ -19,7 +19,7 @@ SCRIPTS = ["tools/packaging/build_cuda_linux.sh", "tools/packaging/build_cuda_li
            "tools/packaging/build_vision_windows.bat", "tools/packaging/build_vision_mac.sh",
            "tools/packaging/mac/build_engine.sh", "engine/spark/build_engine.sh",
            "terminal/tools/hip/build_windows.bat", "tools/docker/Dockerfile.src", "tools/docker/Dockerfile", "tools/docker/entrypoint.sh", ".github/workflows/backends.yml",
-           ".github/workflows/metal-build.yml", "engine/metal/setup_mac.py", "engine/sycl/setup_intel.py"]
+           "engine/metal/setup_mac.py", "engine/sycl/setup_intel.py"]
 # a download of llama.cpp: its git remote or archive URL, setup's fetch function, the downloaded folder as a requirement
 FETCH = [r"ggml-org/llama\.cpp(\.git|/archive)", r"get_llama_cpp\s*\(", r"LLAMA_CPP_ZIP", r"FETCHCONTENT_SOURCE_DIR_STRATA_LLAMACPP"]
 REQUIRED = [r"third_party[/\\]llama\.cpp", r":\?[^}]*llama\.cpp", r"set STRATA_GGML_DIR to"]

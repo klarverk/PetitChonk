@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <deque>
 #include <functional>
@@ -30,6 +32,55 @@
 #endif
 
 namespace strata::poly {
+
+#ifndef _WIN32
+namespace detail {
+
+bool otmpfile_unsupported_errno(int err) {
+    if (err == EOPNOTSUPP || err == EISDIR || err == EINVAL || err == ENOSYS || err == ENOENT) return true;
+#if defined(ENOTSUP) && (ENOTSUP != EOPNOTSUPP)
+    if (err == ENOTSUP) return true;
+#endif
+    return false;
+}
+
+std::string make_spill_template(const char* dir) {
+    if (!dir || !dir[0]) return {};
+    std::string base(dir);
+    while (base.size() > 1 && base.back() == '/') base.pop_back();
+    if (base == "/") return "/strata-poly-XXXXXX";
+    base += "/strata-poly-XXXXXX";
+    return base;
+}
+
+int open_unlinked_spill_file(const char* dir) {
+    std::string name = make_spill_template(dir);
+    if (name.empty()) return -1;
+#ifdef __linux__
+    const int fd = mkostemp(name.data(), O_CLOEXEC);
+#else
+    const int fd = mkstemp(name.data());
+    if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
+    if (fd >= 0) unlink(name.c_str());
+    return fd;
+}
+
+int open_spill_file_with_fallback(const char* dir, int (*try_otmpfile)(const char*),
+                                  int (*try_unlinked)(const char*)) {
+    if (!dir || !dir[0]) return -1;
+    if (try_otmpfile) {
+        const int fd = try_otmpfile(dir);
+        if (fd >= 0) return fd;
+        const int err = errno;
+        if (!otmpfile_unsupported_errno(err)) return -1;
+    }
+    return try_unlinked ? try_unlinked(dir) : -1;
+}
+
+}  // namespace detail
+#endif
+
 namespace {
 
 // The thread that writes what release() hands it and closes the files of what is gone, one job at a time.  It lives
@@ -88,21 +139,19 @@ intptr_t make_file() {
     const char* dirs[] = {std::getenv("TMPDIR"), "/var/tmp", "/tmp"};
     for (const char* dir : dirs) {
         struct statfs fs;
-        if (!dir || statfs(dir, &fs) != 0 || fs.f_type == 0x01021994 /* tmpfs */ || fs.f_type == 0x858458f6 /* ramfs */)
+        if (!dir || !dir[0] || statfs(dir, &fs) != 0 || fs.f_type == 0x01021994 /* tmpfs */ ||
+            fs.f_type == 0x858458f6 /* ramfs */)
             continue;
-#if defined(__APPLE__)
+#if defined(__APPLE__) || !defined(O_TMPFILE)
         // no O_TMPFILE: a named file, unlinked at once, is as nameless
-        std::string name = std::string(dir) + "/strata-poly-XXXXXX";
-        const int fd = mkstemp(name.data());
-        if (fd >= 0) {
-            unlink(name.c_str());
-            fcntl(fd, F_SETFD, FD_CLOEXEC);
-            return fd;
-        }
+        const int fd = detail::open_unlinked_spill_file(dir);
 #else
-        const int fd = open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);   // nameless
-        if (fd >= 0) return fd;
+        // nameless where O_TMPFILE works; otherwise an unlinked mkostemp file
+        const int fd = detail::open_spill_file_with_fallback(
+            dir, [](const char* d) { return open(d, O_TMPFILE | O_RDWR | O_CLOEXEC, 0600); },
+            detail::open_unlinked_spill_file);
 #endif
+        if (fd >= 0) return fd;
     }
     return -1;
 #endif
@@ -184,8 +233,16 @@ uint8_t* Spill::data() const {
 
 void Spill::release() const {
     std::lock_guard<std::mutex> l(m_);
+    if (pinned_ram_) return;
     const bool used = used_;
     used_ = false;
+    if (readers_ > 0) {
+        if (heap_ && !filed_ && !queued_ && n_ > 0) {
+            queued_ = true;
+            writer().add([s = shared_from_this()] { s->write(); });
+        }
+        return;
+    }
     if (heap_) {
         if (filed_) {   // written out while a request used it
             delete[] heap_;
@@ -197,6 +254,68 @@ void Spill::release() const {
         return;
     }
     if (view_ && used) drop();
+}
+
+const uint8_t* Spill::pin_read() const {
+    std::lock_guard<std::mutex> l(m_);
+    if (heap_) {
+        ++readers_;
+        return heap_;
+    }
+    if (!filed_) return nullptr;   // null: no memory for it
+    if (!view_) map();
+    if (!view_) return nullptr;
+    if (cold_) bring_in(view_, n_);
+    cold_ = false;
+    ++readers_;
+    return view_;
+}
+
+void Spill::unpin_read() const {
+    std::lock_guard<std::mutex> l(m_);
+    if (readers_ > 0) --readers_;
+    if (readers_ == 0 && !used_ && !pinned_ram_) {
+        if (heap_ && filed_) {
+            delete[] heap_;
+            heap_ = nullptr;
+        } else if (view_ && !cold_) {
+            drop();
+        }
+    }
+}
+
+bool Spill::pin_ram() const {
+    std::lock_guard<std::mutex> l(m_);
+    used_ = true;
+    if (!heap_ && filed_) {
+        if (!view_) map();
+        if (cold_) {
+            bring_in(view_, n_);
+            cold_ = false;
+        }
+        uint8_t* copy = new (std::nothrow) uint8_t[n_];
+        if (!copy) return false;
+        if (n_ > 0) std::memcpy(copy, view_, n_);
+        heap_ = copy;
+    }
+    if (!heap_ && n_ > 0) return false;
+    pinned_ram_ = true;
+    return true;
+}
+
+void Spill::unpin_ram() const {
+    std::lock_guard<std::mutex> l(m_);
+    pinned_ram_ = false;
+}
+
+bool Spill::is_pinned_ram() const {
+    std::lock_guard<std::mutex> l(m_);
+    return pinned_ram_;
+}
+
+bool Spill::has_heap() const {
+    std::lock_guard<std::mutex> l(m_);
+    return heap_ != nullptr;
 }
 
 // Nothing writes or frees the heap while it is queued and not filed: it is read without the lock.  A file that
@@ -216,7 +335,7 @@ void Spill::write() const {
     }
     file_ = f;
     filed_ = true;
-    if (!used_) {
+    if (!used_ && !pinned_ram_ && readers_ == 0) {
         delete[] heap_;
         heap_ = nullptr;
     }
@@ -228,7 +347,12 @@ void Spill::map() const {
     if (mapping_) view_ = (uint8_t*) MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, n_);
 #else
     void* p = mmap(nullptr, n_, PROT_READ, MAP_SHARED, (int) file_, 0);
-    if (p != MAP_FAILED) view_ = (uint8_t*) p;
+    if (p != MAP_FAILED) {
+#if defined(__linux__) && defined(MADV_NOHUGEPAGE)
+        (void) madvise(p, n_, MADV_NOHUGEPAGE);
+#endif
+        view_ = (uint8_t*) p;
+    }
 #endif
     if (!view_) throw std::runtime_error("the conversation cache could not map its temporary file");
     cold_ = true;

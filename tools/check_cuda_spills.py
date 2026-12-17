@@ -14,7 +14,7 @@ with the measured allowance: the kernels that keep a per-thread array on purpose
 is.  A byte over the allowance fails; a kernel that is not listed fails with any of either.  Kernels vendored from
 llama.cpp (ggml-cuda's mmq.cuh and quantize.cu, fetched at configure time and instantiated in strata_mmq, strata_kq
 and strata_mmq_w4a4) are skipped: they are the only kernels at global scope with no namespace at all, so a kernel
-whose demangled name carries no `::` is one of theirs, and they are llama.cpp's to gate - every kernel Strata wrote
+whose demangled name carries no `::` is one of theirs, and they are llama.cpp's to gate - every kernel PolyStrata wrote
 sits in `strata::` or in an anonymous namespace.  The report line counts what was skipped.
 
   check_cuda_spills.py libstrata_kernels.a [libstrata_core.a ...]   (needs cuobjdump, and cu++filt or c++filt)
@@ -131,6 +131,9 @@ ALLOWED = {
     "strata::kernels::{anonymous}::gr_up_q8_fast_kernel": {"sm_86": (8, 0)},
     # spill 4 / 4 at 40 registers under __launch_bounds__(THREADS = 256), no local array
     "strata::kernels::{anonymous}::gr_up_v3_kernel": {"sm_120": (8, 0)},
+    # i8_kernel<23, true, 4, true, false> on sm_86: an 8-byte stack frame, no spill and no local memory (the sm_89 entry further down carries the same 8 bytes); a CUDA
+    # build for sm_86 failed this check until this line (0.2.17, owner's decision)
+    "strata::kernels::{anonymous}::i8_kernel": {"sm_86": (8, 0)},
     # spill 4 / 4 at 48 registers under __launch_bounds__(256), no local array
     "strata::kernels::{anonymous}::native_down_kernel": {"sm_86": (8, 0)},
     # int off[GRP_NC] / float s[GRP_NC] (GRP_NC = 4): per-entry token offsets and partial sums, plus spill 16 / 16
@@ -626,7 +629,7 @@ def main():
         print("check_cuda_spills: cuobjdump not found (put the CUDA toolkit's terminal/bin/ on PATH, or pass --cuobjdump)")
         return 77
     if demangler is None:
-        # without a demangler every Strata kernel would read as a no-namespace (vendored) one and be skipped: the
+        # without a demangler every PolyStrata kernel would read as a no-namespace (vendored) one and be skipped: the
         # check cannot run, and a pass with nothing counted is not a pass
         print("check_cuda_spills: no demangler found (cu++filt beside %s, or cu++filt / c++filt on PATH)" % cuobjdump)
         return 77

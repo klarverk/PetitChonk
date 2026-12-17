@@ -64,9 +64,22 @@ class EveryFileIsPinned(unittest.TestCase):
         self.assertGreater(pin[0], 0)
         self.assertRegex(pin[1], HEX)
 
+    def pinned_in_family(self, fam, name):
+        """A strata-poly family keeps its files' sizes and SHA-256 in its own table, by file name."""
+        pin = fam["sha256"].get(name.rsplit("/", 1)[-1])   # (a size in a folder of its own is keyed by the file's name)
+        self.assertIsNotNone(pin, name)
+        self.assertGreater(pin[0], 0)
+        self.assertRegex(pin[1], HEX)
+
     def test_every_shard_of_every_choice(self):
         for fam_name, fam in {**setup.FAMILIES, **setup.OWN_PATH_FAMILIES}.items():
             if fam.get("ready"):                       # ready-made packs: pinned file by file (ready_files)
+                continue
+            if fam.get("engine") == "poly":
+                for model in setup.family_models(fam_name):
+                    with self.subTest(family=fam_name, model=model):
+                        for i in range(1, setup.model_shards(fam, model) + 1):
+                            self.pinned_in_family(fam, setup.model_file(fam, model, i))
                 continue
             for model in (setup.MODELS if fam_name in setup.FAMILIES else fam["models"]):
                 if fam_name in setup.FAMILIES and fam_name not in setup.MODELS[model].get("families", ("qwen", "swift")):
@@ -80,8 +93,13 @@ class EveryFileIsPinned(unittest.TestCase):
 
     def test_the_picture_reader_of_every_family(self):
         for name, fam in {**setup.FAMILIES, **setup.OWN_PATH_FAMILIES}.items():
+            if "mmproj" not in fam:                    # a family that reads no pictures (GLM 5.3 Flash, DeepSeek V4 Flash, LFM2.5, ...)
+                continue
             with self.subTest(family=name):
-                self.pinned(fam["mmproj_hf"] + fam["mmproj"])
+                if fam.get("engine") == "poly":
+                    self.pinned_in_family(fam, fam["mmproj"])
+                else:
+                    self.pinned(fam["mmproj_hf"] + fam["mmproj"])
 
     def test_the_nvfp4_packs_still_pin_their_files(self):
         for model in setup.MODELS:
@@ -185,7 +203,7 @@ class NotFoundOnThePinnedCommit(unittest.TestCase):
                 setup.download(pinned_url("Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf"), dst, "the model")
             self.assertFalse(dst.exists())
         self.assertIn("the pinned version of the model is no longer on Hugging Face", out.getvalue())
-        self.assertIn("update Strata", out.getvalue())
+        self.assertIn("update PolyStrata", out.getvalue())
         self.assertEqual(len(seen), 1)                 # no second try on main
 
     def test_the_opt_out_takes_the_current_file_and_says_so(self):
@@ -243,11 +261,18 @@ class InstalledModelsNeedNoNetwork(unittest.TestCase):
         # the rule exact for everything else.
         # strata_control/pictures.py names the host for the picture-reader files that Load fetches when Read pictures is on and the files
         # are missing: its download calls acquisition.require first (refused under STRATA_NO_ACQUIRE, so a start or a server never reaches it).
+        # strata_control/transfer.py names the hosts only to decide whether a download it was given gets the HF_TOKEN header (the Strata project's 0.2.19):
+        # it opens no address of its own.
         harmless = ('MODEL_CARD_URL = "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"',
                     'BASE_URL = f"https://huggingface.co/{REPO}/resolve/{REVISION}/"',
                     'https://huggingface.co/nazeshinjite/Qwen3.8-Flash-Next-DFlash2-GGUF',   # the credit link in drafting.py's comment and drafting_fetch.py's docstring (nothing opens it)
                     'HF_DEFAULT = "https://huggingface.co"',
-                    'base = (endpoint if endpoint is not None else (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/") or HF_DEFAULT)')
+                    'base = (endpoint if endpoint is not None else (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/") or HF_DEFAULT)',
+                    '"""True when `hostname` is Hugging Face (huggingface.co / hf.co) or the configured HF_ENDPOINT host."""',
+                    'if h == "huggingface.co" or h.endswith(".huggingface.co") or h == "hf.co" or h.endswith(".hf.co"):',
+                    'ep = (env.get("HF_ENDPOINT") or "").strip()',
+                    # the Hy4-Flash tokenizer's fallback source (the Strata project's 0.2.20): only setup.py's Hy4 tokenizer step downloads from it
+                    'TOKENIZER_HF_BASE = "https://huggingface.co/tencent/Hy4-flash/resolve/main"')
         found = []
         for folder in ("strata_cli", "serve", "strata_control"):
             for p in (ROOT / folder).rglob("*.py"):

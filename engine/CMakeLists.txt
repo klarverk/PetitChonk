@@ -10,7 +10,7 @@
 # building for a pre-Ampere arch would produce a binary that runs and is wrong about its own performance, which is
 # the worst of both outcomes.
 cmake_minimum_required(VERSION 3.24)
-project(strata VERSION 0.1.62 LANGUAGES CXX)
+project(strata VERSION 0.1.66 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/strata_geometry.cmake)   # -DSTRATA_GEOMETRY=<name>: the model shape the kernels are compiled for (default flash_next, no flag added)
 # The build is cut by backend (cleanup 5.4): each file below only DEFINES macros (strata_<part>()), which run here, in this scope, at the place their
 # block used to be - so this file reads in the order the old single CMakeLists.txt evaluated.
@@ -20,6 +20,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/backends/quant.cmake)       # strata_q
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/backends/cuda.cmake)        # NVIDIA: toolchain, Strata's prompt kernels (strata_pf_own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/backends/hip.cmake)         # AMD: gfx906 compat, Strata's prompt kernels on HIP
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/strata_gpu_engine.cmake)    # the GPU engine both of them build
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/strata_poly.cmake)          # PolyStrata: strata-poly and its tests
 # EXPERIMENTAL: the Intel Arc engine, the SYCL port in sycl/ (PR #423; icpx + oneMKL, docs/INTEL_ARC.md). It is its
 # own project that takes the unported sources from src/; with this on, nothing below is configured.
 option(STRATA_ENABLE_SYCL "EXPERIMENTAL: build the Intel Arc (SYCL) engine from sycl/ - docs/INTEL_ARC.md" OFF)
@@ -32,6 +33,12 @@ if(STRATA_ENABLE_SYCL)
   return()
 endif()
 add_compile_definitions(STRATA_VERSION="${PROJECT_VERSION}")
+# MSVC's STL, which every Windows build uses (cl, nvcc's host compiler, ROCm's clang++), refuses std::stable_sort of a type
+# aligned past 8 bytes (strata-poly's 16-byte MMQ tile) unless this opts in to the correct alignment.  It has to come
+# from the command line: nvcc includes cuda_runtime.h before the first line of a .cu file (PR #200, #198).
+if(WIN32)
+  add_compile_definitions(_ENABLE_EXTENDED_ALIGNED_STORAGE)
+endif()
 # issue #31: release builds keep a PDB beside the exe (not shipped in it), so a minidump from a stalled engine can
 # be read back to the exact source line
 if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -391,6 +398,18 @@ if(STRATA_BUILD_TESTS)
   add_executable(prefill_plan_test tests/program/prefill_plan_test.cpp)
   target_include_directories(prefill_plan_test PRIVATE include)
   add_test(NAME prefill_plan_test COMMAND prefill_plan_test)
+  # the Qwen3.6 hybrid placement's slots and VRAM need, with the fallback without the staging pair (#5533 #5285; header-only, no GPU)
+  add_executable(q36_hybrid_fit_test tests/program/q36_hybrid_fit_test.cpp)
+  target_include_directories(q36_hybrid_fit_test PRIVATE include)
+  add_test(NAME q36_hybrid_fit_test COMMAND q36_hybrid_fit_test)
+  # #5841: the MTP draft head subset buffer holds the wider of the head row and the Q4_0 row (header-only, no GPU)
+  add_executable(mtp_head_rule_test tests/core/mtp_head_rule_test.cpp)
+  target_include_directories(mtp_head_rule_test PRIVATE include)
+  add_test(NAME mtp_head_rule_test COMMAND mtp_head_rule_test)
+  # #5822: the batch indexer append names the predicate that failed, with its values (header-only, no GPU)
+  add_executable(qsa_batch_check_test tests/prefill/qsa_batch_check_test.cpp)
+  target_include_directories(qsa_batch_check_test PRIVATE include)
+  add_test(NAME qsa_batch_check_test COMMAND qsa_batch_check_test)
 
   # #5715: strata-q36's one-session context check (the reporter's 12 GB card from its log): header-only, no GPU
   add_executable(q36_context_fit_test tests/program/q36_context_fit_test.cpp)
@@ -400,11 +419,20 @@ if(STRATA_BUILD_TESTS)
   add_executable(q36_expert_info_test tests/program/q36_expert_info_test.cpp)
   target_include_directories(q36_expert_info_test PRIVATE include)
   add_test(NAME q36_expert_info_test COMMAND q36_expert_info_test)
+  # #6522 / #6425: qwen35moe per-layer head_count_kv array, feed_forward_length=0, and hybrid staging headroom (no GPU)
+  add_executable(q36_metadata_test src/qwen35/q36_metadata_test.cpp)
+  target_link_libraries(q36_metadata_test PRIVATE strata_artifact)
+  add_test(NAME q36_metadata_test COMMAND q36_metadata_test)
 
   # the default CPU prefill share is not armed when every expert is resident (#1595): header-only rule, no GPU
   add_executable(share_rules_test tests/prefill/share_rules_test.cpp)
   target_include_directories(share_rules_test PRIVATE include)
   add_test(NAME share_rules_test COMMAND share_rules_test)
+
+  # Track 6A: low-VRAM (<= 13 GiB) consumer GPU rules (auto reserve, tiny-cache anti-thrash, Zipf pinning, auto L3_PF)
+  add_executable(low_vram_rules_test src/core/low_vram_rules_test.cpp)
+  target_include_directories(low_vram_rules_test PRIVATE include)
+  add_test(NAME low_vram_rules_test COMMAND low_vram_rules_test)
 
   # the chunk a prompt piece below the walk floor lends its buffers for (the staged layout, not the rounded chunk's streamed one): header-only rule, no GPU
   add_executable(loan_rules_test tests/prefill/loan_rules_test.cpp)
@@ -446,6 +474,10 @@ if(STRATA_BUILD_TESTS)
   add_executable(stream_floor_rule_test tests/prefill/stream_floor_rule_test.cpp)
   target_include_directories(stream_floor_rule_test PRIVATE include)
   add_test(NAME stream_floor_rule_test COMMAND stream_floor_rule_test)
+  # which experts the layer-major prompt walk counts and streams: the model's, not the compiled shape's (a 256-expert Coder pack on the 512-expert build, #5104 #6018; header-only, no GPU)
+  add_executable(lm_walk_rule_test tests/prefill/lm_walk_rule_test.cpp)
+  target_include_directories(lm_walk_rule_test PRIVATE include)
+  add_test(NAME lm_walk_rule_test COMMAND lm_walk_rule_test)
 
   # whether the staged walk's group entry also takes a layer with no MMQ tile that the fused kernels cover (research switch STRATA_PF_STAGED_FO=1, off by default; header-only, no GPU)
   add_executable(staged_fo_rule_test tests/prefill/staged_fo_rule_test.cpp)
@@ -466,6 +498,11 @@ if(STRATA_BUILD_TESTS)
   add_executable(own_only_line_test tests/prefill/own_only_line_test.cpp)
   target_include_directories(own_only_line_test PRIVATE include)
   add_test(NAME own_only_line_test COMMAND own_only_line_test)
+
+  # #6269: the start-up line for a STRATA_DENSE_MMQ that is set on in an engine without MMQ (header-only, no GPU)
+  add_executable(dense_mmq_notice_test tests/prefill/dense_mmq_notice_test.cpp)
+  target_include_directories(dense_mmq_notice_test PRIVATE include)
+  add_test(NAME dense_mmq_notice_test COMMAND dense_mmq_notice_test)
 
   # the opt-in fused-kernel switches a build without MMQ turns on by default, per backend (header-only, no GPU)
   add_executable(own_only_switches_test tests/prefill/own_only_switches_test.cpp)
@@ -500,6 +537,11 @@ if(STRATA_BUILD_TESTS)
   add_executable(fused_tq_hip_test tests/prefill/fused_tq_hip_test.cpp)
   target_include_directories(fused_tq_hip_test PRIVATE include)
   add_test(NAME fused_tq_hip_test COMMAND fused_tq_hip_test)
+
+  # GPUOS readiness-tier and row-count MMQ expert sorting (src/prefill/mmq_resident_sort.hpp): header-only, no GPU
+  add_executable(mmq_resident_sort_test tests/prefill/mmq_resident_sort_test.cpp)
+  target_include_directories(mmq_resident_sort_test PRIVATE include)
+  add_test(NAME mmq_resident_sort_test COMMAND mmq_resident_sort_test)
 
   # STRATA_SELECT_TWO_PASS: the bound between the single-pass and 3xTF32 QSA block scores and the cut-off rule that
   # keeps the selection (header-only, no GPU)
@@ -553,6 +595,23 @@ if(STRATA_BUILD_TESTS)
   add_executable(host_limits_test tests/platform/host_limits_test.cpp)
   target_include_directories(host_limits_test PRIVATE include)
   add_test(NAME host_limits_test COMMAND host_limits_test)
+
+  # the opt-out from the kernel's automatic NUMA balancing (KFD userptr queue evictions, #4866): header-only, no GPU
+  add_executable(numa_balancing_test tests/platform/numa_balancing_test.cpp)
+  target_include_directories(numa_balancing_test PRIVATE include)
+  add_test(NAME numa_balancing_test COMMAND numa_balancing_test)
+
+  # #4431: a per-card answer (the arch of each stage of a mixed gfx11 + gfx12 split) is asked once per card (header-only, no GPU); --legacy is the process-wide form and must fail
+  add_executable(per_device_flag_test tests/core/per_device_flag_test.cpp)
+  target_include_directories(per_device_flag_test PRIVATE include)
+  add_test(NAME per_device_flag_test COMMAND per_device_flag_test)
+  add_test(NAME per_device_flag_test_legacy COMMAND per_device_flag_test --legacy)
+  set_tests_properties(per_device_flag_test_legacy PROPERTIES WILL_FAIL TRUE)
+
+  # #5672, #5738: --adapt-async 1 and STRATA_ADAPT_OVERLAP=1 are refused on Windows HIP unless STRATA_WIN_HIP_RISKY=1 (the decision and the two lines; header-only, no GPU)
+  add_executable(win_hip_risky_test tests/core/win_hip_risky_test.cpp)
+  target_include_directories(win_hip_risky_test PRIVATE include)
+  add_test(NAME win_hip_risky_test COMMAND win_hip_risky_test)
   # #4733: an engine started at Low I/O priority goes back to Normal (Windows; else skips)
   add_executable(io_priority_test tests/platform/io_priority_test.cpp src/platform/io_priority.cpp)
   target_include_directories(io_priority_test PRIVATE include)
@@ -583,11 +642,18 @@ strata_cpu_kernels()
 # third_party/strata-ggml (frozen at the llama.cpp commit in third_party/ggml/VERSION.txt, see its UPSTREAM.md): no download.
 # -DSTRATA_GGML_DIR=<llama.cpp checkout> still builds from that checkout instead (an override kept for two releases).
 strata_ggml_resolve("${CMAKE_CURRENT_SOURCE_DIR}")
+# strata-poly (cmake/strata_poly.cmake).  Its prompt products are Strata's own kernels on CUDA and HIP; llama.cpp's MMQ
+# in their place (an override kept for two releases) needs ggml-cuda, which only a checkout given as -DSTRATA_GGML_DIR has.
+option(STRATA_BUILD_POLY "Build strata-poly" ON)
+option(STRATA_POLY_MMQ "strata-poly: llama.cpp's MMQ prompt kernels instead of Strata's own (needs -DSTRATA_GGML_DIR=<llama.cpp checkout>)" OFF)
+if(STRATA_POLY_MMQ AND NOT EXISTS "${_strata_ggml_root}/ggml/src/ggml-cuda/mmq.cuh")
+  message(FATAL_ERROR "STRATA_POLY_MMQ needs llama.cpp's ggml-cuda: give a checkout with -DSTRATA_GGML_DIR (looked in ${_strata_ggml_root})")
+endif()
 if(STRATA_NATIVE_EXPERTS)
   enable_language(C)
   # ggml-base / ggml-cpu only where something links them: the tests (ggml as the oracle) and the ggml-cpu pool (STRATA_OWN_CPU_QUANT=OFF).
   # A release engine (tests off, Strata's own pool) configures, builds and links no ggml; the ggml tools below exist only with it.
-  if(STRATA_BUILD_TESTS OR NOT STRATA_OWN_CPU_QUANT)
+  if(STRATA_BUILD_TESTS OR NOT STRATA_OWN_CPU_QUANT OR STRATA_POLY_MMQ)
     strata_ggml_configure_root()
   else()
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)   # (what strata_ggml_configure_root sets for the whole project)
@@ -738,7 +804,7 @@ if(STRATA_NATIVE_EXPERTS)
     set_tests_properties(native_dense_types_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endif()
   # #296's real-weight checks (OrcaRouter Q4_K_S files; docs/ORCA_Q4_K_S.md) - test programs, not part of a release
-  if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS)
+  if((STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND STRATA_BUILD_TESTS)
     add_executable(ple_q5_parity src/kernels/ple_q5_parity.cpp)
     target_link_libraries(ple_q5_parity PRIVATE strata_kernels strata_artifact ggml-base ${_strata_gpu_runtime_target})
     add_executable(q5_projection_parity src/kernels/q5_projection_parity.cpp)
@@ -754,6 +820,8 @@ elseif(STRATA_BUILD_TESTS)
   set(STRATA_QUANT_NO_GGML ON)
   strata_quant_layer()
 endif()
+
+strata_poly()
 
 if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/hit_cpu_order_parity.cu")
   add_executable(hit_cpu_order_parity bench/micro/hit_cpu_order_parity.cu)
@@ -785,6 +853,77 @@ strata_hip_gfx906_sources()
 option(STRATA_BUILD_SPLIT "Build strata-split: sFNX's split-every-layer engine, host-memory exchange (Linux, CUDA or HIP gfx1201, 2-4 cards)" OFF)
 if(STRATA_BUILD_SPLIT)
   add_subdirectory(src/split)
+endif()
+
+# ---- strata-hy4: Tencent Hy4-Flash 220B-A12B .strata engine (src/hy4flash/run, CUDA sm_70+ or HIP) ----
+# OFF by default so existing CI presets stay unchanged; unified CMake build alongside strata / strata-q36 / strata-split / strata-inkling.
+option(STRATA_BUILD_HY4 "Build strata-hy4: Tencent Hy4-Flash .strata engine (CUDA or HIP)" OFF)
+if(STRATA_BUILD_HY4)
+  if(NOT STRATA_ENABLE_CUDA AND NOT STRATA_ENABLE_HIP)
+    message(FATAL_ERROR "STRATA_BUILD_HY4 requires STRATA_ENABLE_CUDA=ON or STRATA_ENABLE_HIP=ON (Metal/SYCL have dedicated scripts in src/hy4flash/)")
+  endif()
+  find_path(STRATA_HY4_ZSTD_INCLUDE_DIR zstd.h)
+  find_library(STRATA_HY4_ZSTD_LIBRARY NAMES zstd libzstd zstd_static)
+  set(_strata_hy4_zstd_bundled OFF)
+  if(STRATA_HY4_ZSTD_INCLUDE_DIR AND STRATA_HY4_ZSTD_LIBRARY)
+    set(_strata_hy4_reader src/artifact/strata_reader.cpp)
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd-dec/zstd.h")
+    enable_language(C)
+    set(_hy4_zstd_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd-dec")
+    if(NOT TARGET strata_zstd_dec)
+      add_library(strata_zstd_dec STATIC
+        ${_hy4_zstd_dir}/common/debug.c
+        ${_hy4_zstd_dir}/common/entropy_common.c
+        ${_hy4_zstd_dir}/common/error_private.c
+        ${_hy4_zstd_dir}/common/fse_decompress.c
+        ${_hy4_zstd_dir}/common/xxhash.c
+        ${_hy4_zstd_dir}/common/zstd_common.c
+        ${_hy4_zstd_dir}/decompress/huf_decompress.c
+        ${_hy4_zstd_dir}/decompress/zstd_ddict.c
+        ${_hy4_zstd_dir}/decompress/zstd_decompress.c
+        ${_hy4_zstd_dir}/decompress/zstd_decompress_block.c
+      )
+      target_include_directories(strata_zstd_dec PUBLIC ${_hy4_zstd_dir} ${_hy4_zstd_dir}/common ${_hy4_zstd_dir}/decompress)
+      target_compile_definitions(strata_zstd_dec PRIVATE ZSTD_DISABLE_ASM=1)
+    endif()
+    set(_strata_hy4_reader src/artifact/strata_reader.cpp)
+    set(_strata_hy4_zstd_bundled ON)
+    message(STATUS "STRATA_BUILD_HY4: using bundled third_party/zstd-dec (strata_zstd_dec) for native .strata manifest decompression")
+  else()
+    message(WARNING "STRATA_BUILD_HY4: libzstd not found; building strata-hy4 with sidecar manifest reader (strata_reader_nozstd.cpp)")
+    set(_strata_hy4_reader src/hy4flash/metal/strata_reader_nozstd.cpp)
+  endif()
+  set(_strata_hy4_gpu_srcs src/hy4flash/run/hy4_main.hip.cpp src/hy4flash/run/mla_attn.hip.cpp)
+  if(STRATA_ENABLE_CUDA)
+    set_source_files_properties(${_strata_hy4_gpu_srcs} PROPERTIES LANGUAGE CUDA)
+  else()
+    set_source_files_properties(${_strata_hy4_gpu_srcs} PROPERTIES LANGUAGE HIP)
+  endif()
+  add_executable(strata-hy4 ${_strata_hy4_gpu_srcs}
+    src/hy4flash/run/hy4_engram.cpp src/hy4flash/run/hy4_cpu_experts.cpp src/hy4flash/run/hy4_cpu_k512.cpp ${_strata_hy4_reader})
+  strata_utf8_manifest(strata-hy4)
+  target_include_directories(strata-hy4 PRIVATE include src/hy4flash/run)
+  if(STRATA_CPU_X86)
+    if(MSVC)
+      set_source_files_properties(src/hy4flash/run/hy4_cpu_experts.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+      set_source_files_properties(src/hy4flash/run/hy4_cpu_k512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+    else()
+      set_source_files_properties(src/hy4flash/run/hy4_cpu_experts.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+    endif()
+  endif()
+  find_package(Threads REQUIRED)
+  if(STRATA_ENABLE_CUDA)
+    target_compile_options(strata-hy4 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
+    target_link_libraries(strata-hy4 PRIVATE strata_quant CUDA::cudart CUDA::cublas Threads::Threads)
+  else()
+    target_link_libraries(strata-hy4 PRIVATE strata_quant strata_hip_runtime Threads::Threads)
+  endif()
+  if(STRATA_HY4_ZSTD_INCLUDE_DIR AND STRATA_HY4_ZSTD_LIBRARY)
+    target_include_directories(strata-hy4 PRIVATE "${STRATA_HY4_ZSTD_INCLUDE_DIR}")
+    target_link_libraries(strata-hy4 PRIVATE "${STRATA_HY4_ZSTD_LIBRARY}")
+  elseif(_strata_hy4_zstd_bundled)
+    target_link_libraries(strata-hy4 PRIVATE strata_zstd_dec)
+  endif()
 endif()
 
 # What this configure registered, so a missing capability is a stated skip (tools/check prints this line too).

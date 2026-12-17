@@ -49,7 +49,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from strata_control import acquisition, longpath
+from strata_control import acquisition, longpath, paths
+from strata_control.childenv import windows_no_window_kwargs
 from strata_control.targets import BACKEND_MATRIX, backend_supported, host_platform
 
 SCHEMA_VERSION = 2
@@ -81,8 +82,8 @@ class EngineMissing(acquisition.AcquisitionRefused):
         where = f" in {root}" if root else ""
         RuntimeError.__init__(
             self,
-            (f"{notice} (" if notice else "") + f"No engine for this PC was found{where}: {reason}" + (")" if notice else "") + ". The app never downloads an engine while it "
-            f"starts or serves. Download the engine for your GPU with Update engine in the app's Settings, or with "
+            (f"{notice} (" if notice else "") + f"No engine for this PC was found{where}: {reason}" + (")" if notice else "") + ". A start never downloads an engine, "
+            f"and neither does serving. Download the engine for your GPU with "
             f"`strata update` (or `strata install`) in the Terminal, or copy an engine package into the component folder.")
         self.what = "the engine component"
         self.command = "strata install"
@@ -101,8 +102,8 @@ class EngineIntegrityError(EngineMissing):
         RuntimeError.__init__(
             self,
             f"The engine package failed its integrity check, so it was not started: {reason}. Repair or reinstall "
-            f"the engine component with Update engine in the app's Settings or `strata update` in the Terminal "
-            f"(`strata install` also works); the app never downloads one while it runs.")
+            f"the engine component with `strata update` in the Terminal (`strata install` also works); "
+            f"nothing downloads one while a model runs.")
         self.what = "the engine component"
         self.command = "strata install"
 
@@ -185,8 +186,8 @@ def components_dir(environ=None, *, windows: bool | None = None, home: Path | No
     windows = os.name == "nt" if windows is None else windows
     home = Path.home() if home is None else home
     if windows:
-        return Path(environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")) / "Strata" / "components"
-    return Path(environ.get("XDG_DATA_HOME") or str(home / ".local" / "share")) / "strata" / "components"
+        return Path(environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")) / paths.APP_NAME / "components"
+    return Path(environ.get("XDG_DATA_HOME") or str(home / ".local" / "share")) / paths.XDG_NAME / "components"
 
 
 def engine_dir(root: Path | None = None) -> Path:
@@ -207,18 +208,17 @@ def cached_notice(root: Path | None = None) -> str | None:
     touches the network, so showing it at a start does not break the rule that only an update step downloads.
 
     The notice belongs to the versions the check was made for: it is dropped when Control or the installed engine is not the one
-    recorded then (an app install, an update, a rollback), and an engine that is not newer than the installed one is never offered."""
-    offers = cached_offers(root)
-    parts = ([f"engine {offers['engine']}"] if offers.get("engine") else []) + ([f"app {offers['app']}"] if offers.get("app") else [])
-    return f"update available ({', '.join(parts)}): run `strata update`" if parts else None
+    recorded then (an install, an update, a rollback), and an engine that is not newer than the installed one is never offered."""
+    engine = cached_offers(root).get("engine")
+    return f"update available (engine {engine}): run `strata update`" if engine else None
 
 
 def cached_offers(root: Path | None = None) -> dict:
-    """What the last explicit check found newer, as {"engine": version|None, "app": version|None}; local reads only (the cached
+    """What the last explicit check found newer, as {"engine": version|None}; local reads only (the cached
     check, the installed packages), never the network.  The same rules as `cached_notice`: it belongs to the Control and the packages it was made for,
     and a package that is not newer than the installed one is never offered."""
     base = root or components_dir()
-    none = {"engine": None, "app": None}
+    none = {"engine": None}
     try:
         last = (json.loads((base / UPDATE_STATE).read_text(encoding="utf-8-sig")).get("last_check") or {})
     except (OSError, ValueError, AttributeError):
@@ -228,13 +228,13 @@ def cached_offers(root: Path | None = None) -> dict:
     control = runtime_version()
     if "control" in last and last["control"] != control:
         return none
-    engine, app = last.get("engine"), last.get("app")
+    engine = last.get("engine")
     installed = newest_installed_version(base)
     if "engine_installed" in last and last["engine_installed"] != installed:
         engine = None
     if engine and installed and _version_key(str(engine)) <= _version_key(installed):
         engine = None
-    return {"engine": engine or None, "app": app or None}
+    return {"engine": engine or None}
 
 
 def previous_folder(root: Path | None = None) -> str | None:
@@ -437,9 +437,16 @@ def _hash_settled(path: Path, digest: str) -> str | None:
     return actual
 
 
+#: Files (path, size, modification time in ns, recorded SHA-256) whose content was read in this process and matched. The quick check a listing makes
+#: hashes the engine's entrypoint (170 MB on Windows CUDA); the setup screens asked about the engine on every key and read it every time, which is
+#: what made `strata launch` take seconds per key on a PC with a slow disk or a virus checker (#6278, #5940). A file that changed has another size or
+#: time and is read again; `full=True` (a start) never uses this.
+_HASHED_OK: set = set()
+
+
 def verify(component: EngineComponent, *, full: bool = False) -> None:
     """Raise IntegrityProblem unless the files are what the manifest says. `full` hashes every file; without it only
-    the entrypoint is hashed (sizes are always checked)."""
+    the entrypoint is hashed (sizes are always checked), once per file as it is on disk (see _HASHED_OK)."""
     # extended-length paths: under a long user name an AMD engine's files pass 259 characters, which Windows (long paths off)
     # reports as "missing" for an ordinary path
     folder = longpath.long_path(component.root)
@@ -457,10 +464,16 @@ def verify(component: EngineComponent, *, full: bool = False) -> None:
         if info.st_size != size:
             raise IntegrityProblem(f"{rel} is {info.st_size} bytes, the manifest says {size}")
         if full or rel == component.entrypoint:
+            seen = (str(target), info.st_size, info.st_mtime_ns, digest)
+            if not full and seen in _HASHED_OK:
+                continue                           # the quick check a listing makes: this very file was read and matched a moment ago (#6278)
             actual = _hash_settled(target, digest)
             if actual != digest:
                 raise IntegrityProblem(f"{rel} does not match its recorded SHA-256 (expected {digest[:12]}, "
                                        f"found {actual[:12] if actual else 'unreadable'})")
+            if len(_HASHED_OK) >= 64:
+                _HASHED_OK.clear()
+            _HASHED_OK.add(seen)
     if os.name != "nt" and not os.access(component.exe, os.X_OK):
         raise IntegrityProblem(f"{component.entrypoint} is not executable")
 
@@ -550,17 +563,20 @@ def detect_backend(environ=None) -> tuple[str | None, str]:
     probes = (("cuda", ("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")),
               ("hip", ("rocminfo",) if os.name != "nt" else ("hipInfo",)),
               ("sycl", ("sycl-ls",)))
-    vendors_here = {a.get("vendor") for a in adapters}
     vendor_of = {"cuda": "10de", "hip": "1002", "sycl": "8086"}
+    # only a card of a make Strata has an engine for can say "this PC has no card of that make". A virtual adapter (Microsoft's
+    # Virtual Render Driver, vendor 1414, in a Hyper-V GPU-PV guest, #4718) names no make, so it must not hide the NVIDIA card
+    # that nvidia-smi still reports inside the guest.
+    vendors_here = {a.get("vendor") for a in adapters} & set(vendor_of.values())
     for backend, command in probes:
         if vendors_here and vendor_of[backend] not in vendors_here:
             continue                                  # the adapters list no card of this make: a tool that answers is a leftover
-        tool = shutil.which(command[0])
+        tool = nvidia_smi_path() if command[0] == "nvidia-smi" else shutil.which(command[0])
         if not tool:
             continue
         try:
             done = subprocess.run([tool, *command[1:]], capture_output=True, timeout=8, text=True, errors="replace",
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                  **windows_no_window_kwargs())
         except (OSError, subprocess.SubprocessError):
             continue
         if done.returncode == 0 and (done.stdout or "").strip():
@@ -682,10 +698,13 @@ def _drm_vendor_backend(root: str = "/sys/class/drm") -> str | None:
 #: Strix Halo, 0x1586, is in WIN_AMD_UMA_IDS), so an integrated Radeon beside a card never counts as "the GPU".
 WIN_AMD_DEVICE_ARCH = {0x744C: "gfx1100", 0x7448: "gfx1100", 0x745E: "gfx1100", 0x747E: "gfx1101", 0x7480: "gfx1102",
                        0x7590: "gfx1200", 0x7550: "gfx1201", 0x7551: "gfx1201",
-                       0x73BF: "gfx1030", 0x73AF: "gfx1030", 0x73A5: "gfx1030", 0x73DF: "gfx1031",
-                       0x73FF: "gfx1032", 0x73EF: "gfx1032", 0x73E3: "gfx1032"}
-WIN_AMD_UMA_IDS = {0x1586: "gfx1151"}                                   # Strix Halo: unified memory, supported
-WIN_AMD_IGPU_IDS = {0x150E, 0x1114, 0x1902, 0x15BF, 0x15C8, 0x164F, 0x1900, 0x1901, 0x1681, 0x1638, 0x1636, 0x15D8, 0x15E7}
+                       0x73BF: "gfx1030", 0x73AF: "gfx1030", 0x73A5: "gfx1030", 0x73A1: "gfx1030", 0x73DF: "gfx1031",
+                       0x73FF: "gfx1032", 0x73EF: "gfx1032", 0x73E3: "gfx1032", 0x731F: "gfx1010"}
+WIN_AMD_UMA_IDS = {0x1586: "gfx1151",                                   # Strix Halo (8060S/8050S/8040S): unified memory, supported
+                   0x150E: "gfx1150",                                   # Strix Point (890M/880M): unified memory, supported
+                   0x15BF: "gfx1103", 0x15C8: "gfx1103", 0x164F: "gfx1103",  # Phoenix (780M/760M/740M): unified memory, supported
+                   0x1900: "gfx1103", 0x1901: "gfx1103"}                # Hawk Point (780M/760M): unified memory, supported
+WIN_AMD_IGPU_IDS = {0x1114, 0x1902, 0x164E, 0x1681, 0x1638, 0x1636, 0x15D8, 0x15E7}
 _WIN_DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 
 
@@ -756,7 +775,7 @@ def _windows_adapters_cim_query() -> list[dict]:
         done = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command",
                                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID + '|' + $_.Name + '|' + $_.AdapterRAM }"],
                               capture_output=True, text=True, errors="replace", timeout=15, stdin=subprocess.DEVNULL,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              **windows_no_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
@@ -826,23 +845,33 @@ def _windows_display_adapters_registry() -> list[dict]:
 
 
 def windows_amd_cards(adapters: list[dict] | None = None) -> list[dict]:
-    """The AMD graphics cards (not an integrated Radeon) among the Windows display adapters, each with the architecture Strata
-    runs it as ("" when the id is not in the table but the adapter has 3 GB or more of its own memory, so it is no APU)."""
-    cards = []
+    """The AMD graphics devices Strata supports among the Windows display adapters. Discrete Radeon cards always take
+    precedence over integrated UMA APUs when both are present; when only a supported UMA APU (Strix Halo gfx1151,
+    Strix Point 890M/880M gfx1150, or Radeon 780M/760M/740M gfx1103) is present, it is returned."""
+    discrete = []
+    uma = []
     for adapter in (windows_display_adapters() if adapters is None else adapters):
         if adapter.get("vendor") != "1002":
             continue
         device = adapter.get("device")
-        arch = WIN_AMD_DEVICE_ARCH.get(device) or WIN_AMD_UMA_IDS.get(device) or ""
-        if not arch and device not in WIN_AMD_IGPU_IDS:
+        d_arch = WIN_AMD_DEVICE_ARCH.get(device) or ""
+        u_arch = WIN_AMD_UMA_IDS.get(device) or ""
+        if d_arch:
+            discrete.append({"arch": d_arch, "name": adapter.get("name", ""), "device": device})
+            continue
+        if u_arch:
+            uma.append({"arch": u_arch, "name": adapter.get("name", ""), "device": device})
+            continue
+        if device not in WIN_AMD_IGPU_IDS:
             guess = gfx_from_name(adapter.get("name", ""))              # a card whose id is not in the table: its name says
-            if guess in ("gfx1103", "gfx1150", "gfx1152"):               # (those are integrated Radeons)
+            if guess in ("gfx1151", "gfx1150", "gfx1103"):
+                uma.append({"arch": guess, "name": adapter.get("name", ""), "device": device})
                 continue
-            arch = guess
-        if not arch and (device in WIN_AMD_IGPU_IDS or float(adapter.get("vram_gb") or 0) < 3.0):
-            continue                                                    # an integrated Radeon (512 MB of carve-out)
-        cards.append({"arch": arch, "name": adapter.get("name", ""), "device": device})
-    return cards
+            if guess == "gfx1152":                                      # Krackan Point: still unvalidated
+                continue
+            if guess or float(adapter.get("vram_gb") or 0) >= 3.0:
+                discrete.append({"arch": guess, "name": adapter.get("name", ""), "device": device})
+    return discrete if discrete else uma
 
 
 def _windows_vendor_backend(adapters: list[dict] | None = None) -> str | None:
@@ -922,7 +951,10 @@ def hip_archs_from_pci(drm_root: str = "/sys/class/drm", lspci: bool = True) -> 
                             ids.append(int(found.group(1), 16))
             except (OSError, subprocess.SubprocessError):
                 pass
-    return sorted({WIN_AMD_DEVICE_ARCH.get(i) or WIN_AMD_UMA_IDS.get(i) or "" for i in ids} - {""})
+    discrete = sorted({WIN_AMD_DEVICE_ARCH[i] for i in ids if i in WIN_AMD_DEVICE_ARCH})
+    if discrete:
+        return discrete
+    return sorted({WIN_AMD_UMA_IDS[i] for i in ids if i in WIN_AMD_UMA_IDS})
 
 
 _SMI_CACHE: dict = {}
@@ -941,13 +973,34 @@ def _smi_query(field_name: str) -> list[str]:
     return list(found)
 
 
-def _smi_query_now(field_name: str) -> list[str]:
+def _driver_store_smi(base: str | None = None) -> str | None:
+    """#4718: in a Hyper-V GPU-PV guest the NVIDIA driver is copied from the host into C:\\Windows\\System32\\HostDriverStore\\FileRepository\\nv*\\ and
+    nothing puts that folder on PATH, so `nvidia-smi` is not found although it works there.  The newest nvidia-smi.exe of that store, or None.
+    Plain string paths (no pathlib): the tests set os.name to "nt" on Linux."""
+    import glob
+    root = base or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "HostDriverStore", "FileRepository")
+    try:
+        found = sorted(glob.glob(os.path.join(root, "nv*", "nvidia-smi.exe")), key=os.path.getmtime, reverse=True)
+    except OSError:
+        return None
+    return found[0] if found else None
+
+
+def nvidia_smi_path() -> str | None:
+    """nvidia-smi on PATH, else (Windows only) the one in the driver store of a GPU-PV guest; None when there is none."""
     tool = shutil.which("nvidia-smi")
+    if tool:
+        return tool
+    return _driver_store_smi() if os.name == "nt" else None
+
+
+def _smi_query_now(field_name: str) -> list[str]:
+    tool = nvidia_smi_path()
     if not tool:
         return []
     try:
         done = subprocess.run([tool, f"--query-gpu={field_name}", "--format=csv,noheader"], capture_output=True,
-                              timeout=8, text=True, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              timeout=8, text=True, errors="replace", **windows_no_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return []
     return [line.strip() for line in (done.stdout or "").splitlines() if line.strip()] if done.returncode == 0 and done.stdout else []
@@ -1028,7 +1081,7 @@ def driver_notice(have: str | None, need: str) -> str:
 
 #: The AMD card families a person knows by the box they bought, for the one plain line when a build is for another family.
 HIP_FAMILIES = (("RX 9000", ("gfx1200", "gfx1201")), ("RX 7000", ("gfx1100", "gfx1101", "gfx1102")), ("RX 6000", ("gfx1030", "gfx1031", "gfx1032")),
-                ("Ryzen AI Max", ("gfx1151",)))
+                ("Ryzen AI Max", ("gfx1151",)), ("Ryzen AI 300", ("gfx1150",)), ("Radeon 780M", ("gfx1103",)))
 
 
 def hip_family(arch: str) -> str:
@@ -1101,6 +1154,9 @@ def resolve(root: Path | None = None, *, backend: str | None = None, target: str
     archs_here = cuda_archs_present() if wanted == "cuda" else []
     driver_here = nvidia_driver_version() if wanted == "cuda" else None
     hip_here = hip_archs_present() if wanted == "hip" else []
+    if wanted == "hip" and not hip_here and os.name != "nt":
+        hip_here = hip_archs_from_pci()
+    hip_here_base = {a.split(":", 1)[0].lower() for a in hip_here}
     have_runtime = runtime if runtime is not None else runtime_version()
     for item in found:
         label = f"{item.version} {item.platform}-{item.backend}"
@@ -1122,7 +1178,7 @@ def resolve(root: Path | None = None, *, backend: str | None = None, target: str
             reasons.append(f"{label} has code for {', '.join(item.cuda_archs)}, this PC's GPU is "
                            f"{', '.join(archs_here)}")
             continue
-        if item.hip_archs and hip_here and not set(item.hip_archs) & set(hip_here):
+        if item.hip_archs and hip_here_base and not ({a.split(":", 1)[0].lower() for a in item.hip_archs} & hip_here_base):
             reasons.append(f"{label} has code for {', '.join(item.hip_archs)}, this PC's GPU is "
                            f"{', '.join(hip_here)}")
             arch_blocked.append(item)

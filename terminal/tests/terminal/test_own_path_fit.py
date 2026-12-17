@@ -18,7 +18,7 @@ Q6 = F.inputs("qwen3.6-35b-a3b", "UD-Q6_K_XL")
 
 class PerToken(unittest.TestCase):
     def test_one_session_takes_its_fp32_cache_and_the_shared_fp16_copy(self):
-        fam = setup.OWN_PATH_FAMILIES["qwen36"]
+        fam = setup.OWN_PATH_FAMILIES["qwen36-strata"]
         self.assertEqual(fam["kv_bytes_per_token"], 45056)                 # a session's (a parallel slot's) K / V: unchanged
         self.assertEqual(F.BYTES_PER_TOKEN, fam["kv_bytes_per_token"] + 2048)
         self.assertEqual(F.BYTES_PER_TOKEN, 47104)
@@ -26,8 +26,9 @@ class PerToken(unittest.TestCase):
 
     def test_the_figure_follows_the_engines_allocations(self):
         src = ENGINE.read_text(encoding="utf-8")
-        # the session's fp32 K and V per attention layer and for the MTP block (4 calls at n_head_kv x ctx x head_dim floats)
-        self.assertEqual(len(re.findall(r"ss\.[kv]c\.push_back\(dalloc\(\(size_t\) g\.n_head_kv \* ctx \* g\.head_dim\)\)", src)), 4)
+        # the session's K and V per attention layer and for the MTP block (4 calls at kvn = n_head_kv x ctx x head_dim elements)
+        self.assertIn("const size_t kvn = (size_t) g.n_head_kv * ctx * g.head_dim;", src)
+        self.assertEqual(len(re.findall(r"ss\.[kv]c\.push_back\(kv_alloc\(kvn, \(size_t\) g\.head_dim\)\)", src)), 4)
         # one fp16 copy of K and V at the full context
         self.assertEqual(len(re.findall(r"[kv]16 = dalloc_t<__half>\(\(size_t\) g\.n_head_kv \* ctx \* g\.head_dim\)", src)), 2)
 
@@ -40,7 +41,7 @@ class PerToken(unittest.TestCase):
         self.assertEqual(F.from_model_name("qwen3.6-35b-a3b-q8_0"), Q6)
         self.assertIsNone(F.from_model_name("qwen3.8-flash-next-iq3_s"))
         self.assertIsNone(F.from_model_name(None))
-        for name in ("qwen36",):
+        for name in ("qwen36-strata",):
             self.assertEqual(setup.OWN_PATH_FAMILIES[name]["name"], F.FAMILY_NAME)
             self.assertEqual(sorted(setup.OWN_PATH_FAMILIES[name]["models"]), sorted(F.HYBRID_MIN_GIB))
 

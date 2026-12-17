@@ -1,4 +1,4 @@
-"""serve/lifeline.py - a process Strata starts ends when the process that started it ends, however that ends.
+"""serve/lifeline.py - a process PolyStrata starts ends when the process that started it ends, however that ends.
 
 The graceful path is the server's own (QUIT to the engine, drain, exit). This module is the guarantee behind it
 for the cases where nothing gets to run: kill -9, a crash, the console window closed, logoff, power-off.
@@ -29,6 +29,11 @@ from pathlib import Path
 
 from serve import winjob
 from strata_control import procs
+from strata_control.childenv import (
+    CREATE_NEW_PROCESS_GROUP,
+    merge_windows_no_window_kwargs,
+    windows_no_window_kwargs,
+)
 
 _REAL_POPEN = subprocess.Popen                  # tests replace subprocess.Popen; isinstance needs the class
 LINUX = sys.platform.startswith("linux")
@@ -158,6 +163,8 @@ def _start_token(pid: int) -> str:
     the token from start time, saw "different process", and exited without ending the child, which is
     exactly the flake `serve/test_lifeline.py` reported as "the child outlived a killed server".
     """
+    if os.name == "nt":
+        return ""
     if sys.platform.startswith("linux"):
         try:
             fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
@@ -184,7 +191,7 @@ def _watch(child: subprocess.Popen) -> None:
     try:
         watcher = subprocess.Popen([sys.executable, "-S", "-c", _WATCHER, str(child.pid), _start_token(child.pid)],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   close_fds=True, start_new_session=True)
+                                   close_fds=True, start_new_session=True, **windows_no_window_kwargs())
     except OSError:
         return
     with _watchers_lock:
@@ -270,6 +277,27 @@ def _own_group(then=None):
     return run
 
 
+def _open_or_devnull(target, role: str):
+    """stdout / stderr for Popen: as given, or DEVNULL when it is a file whose descriptor has no open file behind it.
+    #154: a server log closed under its file object (v0.2.19-poly.1's vision_log_tail, #6467) made Popen raise
+    OSError [Errno 0] in msvcrt.get_osfhandle when the CPU picture reader started, and the server ended over a log.
+    A child's output is not worth a start, so it goes nowhere, with one line that says so."""
+    if target is None or isinstance(target, int) and target < 0:      # inherited, PIPE, STDOUT, DEVNULL
+        return target
+    try:
+        fd = target if isinstance(target, int) else target.fileno()
+        if os.name == "nt":
+            import msvcrt
+            if msvcrt.get_osfhandle(fd) < 0:                           # -2: a std handle a windowless parent never had
+                raise OSError(f"descriptor {fd} has no handle")
+        else:
+            os.fstat(fd)
+        return target
+    except (OSError, ValueError, AttributeError) as e:                 # io.UnsupportedOperation is both of the first two
+        print(f"[strata] the log of the {role} process is not open ({e}): what it prints is dropped", flush=True)
+        return subprocess.DEVNULL
+
+
 def popen(args, role: str = "engine", **kw) -> subprocess.Popen:
     """``subprocess.Popen(args, **kw)`` for a process that must not outlive us.
 
@@ -280,10 +308,12 @@ def popen(args, role: str = "engine", **kw) -> subprocess.Popen:
 
     It also leaves a record (strata_control/procs.py) so that, if everything here dies anyway, the next start can
     find this process by PID, start time and command line and end it."""
+    for name in ("stdout", "stderr"):
+        if name in kw:
+            kw[name] = _open_or_devnull(kw[name], role)
     how = mechanism()
     isolate = role in ISOLATED_ROLES
-    if isolate and os.name == "nt":
-        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+    kw = merge_windows_no_window_kwargs(kw, CREATE_NEW_PROCESS_GROUP if isolate else 0)
     if isolate and os.name != "nt" and "start_new_session" not in kw:
         kw["preexec_fn"] = _own_group(kw.pop("preexec_fn", None))
     if how == "pdeathsig":

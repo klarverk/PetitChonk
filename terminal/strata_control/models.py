@@ -24,7 +24,7 @@ from pathlib import Path
 
 from strata_control import discovery
 from strata_control.doctor import inspect as inspect_components
-from strata_control.gguf_preflight import inspect_metadata, real_model_file
+from strata_control.gguf_preflight import inspect_metadata, qwen4_geometry, real_model_file
 from strata_control.profiles import ProfileError
 
 
@@ -44,9 +44,21 @@ SUPPORTED_SELECTIONS = frozenset({"qwen/Q2_0", "qwen/IQ2_XS", "qwen/IQ3_XXS", "q
                                    "unsloth/Q8_0", "gyro/Gyro-S", "gyro/Gyro-M"})
 
 
+def _poly_table_selections() -> frozenset:
+    """(PolyStrata) the strata-poly sizes of data/gguf_fingerprints.json: tools/strata_inspect.py --poly-rows writes them from setup.py's tables."""
+    try:
+        table = json.loads((ROOT / "data" / "gguf_fingerprints.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return frozenset()
+    return frozenset(k for k, v in table.items() if isinstance(v, dict) and v.get("engine") == "strata-poly")
+
+
+SUPPORTED_SELECTIONS |= _poly_table_selections()
+
+
 def settings_path() -> Path:
-    """The user's Strata settings file: the same place setup.py writes it (%APPDATA%/Strata/settings.json, or
-    $XDG_CONFIG_HOME/strata/settings.json). The desktop app sets STRATA_SETTINGS_FILE to a file of its own (in its data folder), so it
+    """The user's PolyStrata settings file: the same place setup.py writes it (%APPDATA%/PolyStrata/settings.json, or
+    $XDG_CONFIG_HOME/polystrata/settings.json). The desktop app sets STRATA_SETTINGS_FILE to a file of its own (in its data folder), so it
     never reads an older command-line install's list of Strata folders."""
     return discovery.own_settings_file()
 
@@ -274,7 +286,7 @@ def _candidate_selection(shards: list[Path]) -> dict | None:
     names = {item.name for item in shards}
     for selection in sorted(SUPPORTED_SELECTIONS):
         row = catalog.get(selection) if isinstance(catalog, dict) else None
-        expected = row.get("files") if isinstance(row, dict) else None
+        expected = row.get("files") if isinstance(row, dict) and row.get("engine") != "strata-poly" else None   # (those: _poly_selection)
         if isinstance(expected, list) and expected and names == {Path(name).name for name in expected}:
             family, model = selection.split("/", 1)
             expected_experts = row.get("expert_bytes")
@@ -283,6 +295,23 @@ def _candidate_selection(shards: list[Path]) -> dict | None:
                     "expected_tensor_count": row.get("tensors") if type(row.get("tensors")) is int else None,
                     "setup_args_hint": ["--family", family, "--model", model,
                                         "--gguf-dir", str(shards[0].parent)]}
+    return None
+
+
+def _poly_selection(shards: list[Path]) -> dict | None:
+    """(PolyStrata) a set whose file names are those of a strata-poly size setup installs: its rows in data/gguf_fingerprints.json are made
+    from setup.py's tables (tools/strata_inspect.py --poly-rows) and name the architectures of the family's files, not their expert types."""
+    try:
+        catalog = json.loads((ROOT / "data" / "gguf_fingerprints.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    names = {item.name for item in shards}
+    for selection, row in sorted(catalog.items() if isinstance(catalog, dict) else ()):
+        if isinstance(row, dict) and row.get("engine") == "strata-poly" and names == {Path(n).name for n in row.get("files") or []}:
+            family, model = selection.split("/", 1)
+            return {"family": family, "model": model, "basis": "known_shard_names_only", "engine": "strata-poly",
+                    "archs": list(row.get("archs") or []), "expected_expert_types": [], "expected_tensor_count": None,
+                    "setup_args_hint": ["--family", family, "--model", model, "--gguf-dir", str(shards[0].parent)]}
     return None
 
 
@@ -330,6 +359,25 @@ def _qwen36_candidate(shards: list[Path], issues: list[str], notes: list[str]) -
     return {"family": q36_types.FAMILY, "model": model, "basis": "qwen35moe_engine_types" if not published else "published_file_name",
             "expected_expert_types": experts, "expected_tensor_count": len(types),
             "setup_args_hint": ["--family", q36_types.FAMILY, "--model", model, "--gguf-dir", str(shards[0].parent)]}
+
+
+_QWEN4_QUANT = re.compile(r"(UD-(?:IQ\d+_[A-Z0-9]+|Q\d+_[A-Z0-9_]+)|(?:IQ|Q)\d+_[A-Z0-9_]+)", re.I)
+
+
+def _qwen4_candidate(shards: list[Path], observed_experts: set[str], observed_tensor_count: int) -> dict | None:
+    """Qwen4-35B-A3B (qwen4exp, embedding_length=2048, block_count in 40..41): recognized as
+    family 'qwen4' on the strata-poly engine rather than Flash-Next (embedding_length=2560, block_count=48)."""
+    if not shards:
+        return None
+    embd, blocks = qwen4_geometry(shards[0])
+    if embd != 2048 or blocks not in (40, 41):
+        return None
+    m = _QWEN4_QUANT.search(shards[0].name)
+    model = m.group(1).upper() if m else "UD-Q4_K_XL"
+    return {"family": "qwen4", "model": model, "engine": "strata-poly",
+            "basis": "qwen4_35b_geometry", "expected_expert_types": sorted(observed_experts),
+            "expected_tensor_count": observed_tensor_count,
+            "setup_args_hint": ["--family", "qwen4", "--model", model, "--gguf-dir", str(shards[0].parent)]}
 
 
 def known_set_by_header(first_shard: Any) -> str | None:
@@ -497,7 +545,8 @@ UNSUPPORTED_MODEL_TYPE = ("This model type isn't supported by the Strata engine.
 # The picture readers Strata ships a pinned copy of (setup downloads and checks one of these next to the model).
 # (name, size in bytes) as setup.py pins them: setup would delete a file of that name with another size, so only an exact
 # match is called "the official one".
-PINNED_PROJECTORS = {"mmproj-qwen3.8-flash-next-bf16.gguf": 907543008, "mmproj-f16.gguf": 899283584}
+PINNED_PROJECTORS = {"mmproj-qwen3.8-flash-next-bf16.gguf": 907543008, "mmproj-f16.gguf": 899283584,
+                     "mmproj-bf16.gguf": 902822144}
 OUR_PROJECTOR_TYPES = {"qwen3vl_merger"}
 
 
@@ -540,6 +589,7 @@ SKIP_DIRS = frozenset({"packs", "mtp", "engine", "node_modules", "windows", "pro
 
 
 DRAFT_LAYER = re.compile(r"mtp[-_][a-z0-9_.-]*\.gguf")
+INKLING_AUX_GGUF = re.compile(r"(?:dspark|imatrix)[a-z0-9_.-]*\.gguf")
 
 
 def _list_gguf(folder: Path) -> tuple[list[Path], list[str], bool]:
@@ -563,8 +613,8 @@ def _list_gguf(folder: Path) -> tuple[list[Path], list[str], bool]:
                 if low.startswith("mmproj"):
                     readers.append(entry.name)
                     continue
-                if DRAFT_LAYER.fullmatch(low):
-                    continue                          # Strata's own draft layer (mtp-q2_0.gguf) is not a second model (#4693)
+                if DRAFT_LAYER.fullmatch(low) or INKLING_AUX_GGUF.fullmatch(low):
+                    continue                          # Strata's own draft layer (mtp-q2_0.gguf) or Inkling dspark/imatrix is not a second model (#4693)
                 if len(shards) >= MAX_LISTED:
                     cut = True
                     break
@@ -594,7 +644,9 @@ def _folders_with_models(root: Path) -> list[Path]:
                 entries = sorted(scan, key=lambda e: e.name.lower())
         except OSError:
             continue
-        if any(e.name.lower().endswith(".gguf") and not e.name.lower().startswith("mmproj") for e in entries):
+        if any(e.name.lower().endswith(".gguf") and not e.name.lower().startswith("mmproj")
+               and not DRAFT_LAYER.fullmatch(e.name.lower()) and not INKLING_AUX_GGUF.fullmatch(e.name.lower())
+               for e in entries):
             found.append(folder)
             continue
         if depth >= TREE_DEPTH:
@@ -620,7 +672,8 @@ def _split_groups(shards: list[Path]) -> dict:
 
 def _known(members: list[Path]) -> dict | None:
     try:
-        return _candidate_selection(sorted(members, key=lambda item: item.name))
+        ordered = sorted(members, key=lambda item: item.name)
+        return _candidate_selection(ordered) or _poly_selection(ordered)
     except ProfileError:
         return None
 
@@ -730,6 +783,9 @@ def plan_import(raw_path: str) -> dict:
         if path.name.lower().startswith("mmproj"):
             raise ProfileError("this is a picture reader (mmproj), not a model. Choose the model's own "
                                ".gguf file; Strata finds the reader next to it", 5)
+        if INKLING_AUX_GGUF.fullmatch(path.name.lower()) or DRAFT_LAYER.fullmatch(path.name.lower()):
+            raise ProfileError("this is a drafter or calibration file, not a model. Choose the model's own "
+                               ".gguf file; Strata finds helper files next to it", 5)
         match = SHARD.fullmatch(path.name)
         if match:
             total = int(match.group(3))
@@ -778,6 +834,8 @@ def plan_import(raw_path: str) -> dict:
     observed_experts: set[str] = set()
     observed_tensor_count = 0
     observed_payload = 0
+    poly = _poly_selection(shards) if files and not issues else None           # (PolyStrata) a strata-poly size, known by its file names
+    architectures = ("qwen4exp", "qwen35moe", *(poly["archs"] if poly else ()))
     if files and not issues:
         for item in shards:
             try:
@@ -790,16 +848,22 @@ def plan_import(raw_path: str) -> dict:
             observed_experts.update(inspected["expert_tensor_types"])
             observed_tensor_count += inspected["tensor_count_scanned"]
             observed_payload += int(inspected.get("payload_bytes_required") or 0)
-            if inspected["architecture"] is not None and inspected["architecture"] not in ("qwen4exp", "qwen35moe"):
+            if inspected["architecture"] is not None and inspected["architecture"] not in architectures:
                 issues.append(f"{item.name}: unsupported_architecture")
     q36_candidate = None
-    if metadata is not None:
+    q4_candidate = None
+    # strata-poly runs the family's own architecture and reads its tokenizer itself (tools/strata_tokenizer.py)
+    poly = poly if poly is not None and metadata is not None and metadata["architecture"] in poly["archs"] else None
+    if metadata is not None and poly is None:
         if metadata["architecture"] == "qwen35moe" and not issues:
             q36_candidate = _qwen36_candidate(shards, issues, notes)       # #5869: Qwen3.6-35B-A3B, the files its engine loads
+        elif metadata["architecture"] == "qwen4exp" and not issues:
+            q4_candidate = _qwen4_candidate(shards, observed_experts, observed_tensor_count)
         elif metadata["architecture"] != "qwen4exp":
             issues.append("unsupported_or_missing_architecture")
+        need_merges = q4_candidate is None                                 # Qwen4 tiktoken (ignore_merges=true) may carry empty merges
         if metadata["tokenizer_model"] != "gpt2" or not metadata["tokenizer_tokens_present"] or \
-                not metadata["tokenizer_merges_present"]:
+                (need_merges and not metadata["tokenizer_merges_present"]):
             issues.append("unsupported_or_incomplete_tokenizer_metadata")
     model_dir = shards[0].parent
     projectors = [_assess_projector(model_dir / n) for n in sorted(ignored_auxiliary)[:8]]
@@ -814,7 +878,7 @@ def plan_import(raw_path: str) -> dict:
         messages.append(UNSUPPORTED_MODEL_TYPE)
     elif projectors:
         messages.extend(p["plain"] for p in projectors)
-    candidate = q36_candidate or (_candidate_selection(shards) if not (metadata and metadata["architecture"] == "qwen35moe") else None)
+    candidate = poly or q36_candidate or q4_candidate or (_candidate_selection(shards) if not (metadata and metadata["architecture"] == "qwen35moe") else None)
     if candidate is None and metadata is not None and not issues and metadata["architecture"] == "qwen4exp":
         candidate = _candidate_by_header(shards, observed_tensor_count, observed_payload, observed_experts)
         if candidate is None:
@@ -826,7 +890,7 @@ def plan_import(raw_path: str) -> dict:
         candidate = None                                  # nothing is chosen for the person
     if candidate is None and not {"multiple_model_groups", "incomplete_or_invalid_shard_set"} & set(issues):
         issues.append("unrecognized_or_unsupported_model_variant")
-    elif candidate is not None and metadata is not None:
+    elif candidate is not None and metadata is not None and candidate.get("engine") != "strata-poly":   # (its row names no expert types)
         expected = set(candidate["expected_expert_types"])
         if not observed_experts or observed_experts - expected:
             issues.append("missing_or_unexpected_expert_quantization")

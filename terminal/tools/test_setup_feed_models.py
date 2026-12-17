@@ -247,10 +247,16 @@ class OwnPathModel(Base):
         self.result = feed_models.apply(self.setup, parsed(own_path()), {"qwen4exp", "qwen35moe"})
         self.fam = self.setup.OWN_PATH_FAMILIES["qwen35-test"]
 
+    def test_main_never_indexes_FAMILIES_by_an_own_path_family(self):
+        """#197: `--family qwen36-strata` on Windows died with KeyError where main() looked the family up in FAMILIES."""
+        import inspect, re
+        self.assertEqual(re.findall(r"and FAMILIES\[a\.family\]", inspect.getsource(self.setup.main)), [])
+        self.assertNotIn("qwen36-strata", self.setup.FAMILIES)
+
     def test_it_joins_the_own_path_families(self):
         self.assertEqual(self.result.registered, ["qwen35-test"])
         self.assertIs(self.setup.PREVIEW_FAMILIES, self.setup.OWN_PATH_FAMILIES)
-        self.assertEqual(list(self.setup.OWN_PATH_FAMILIES), ["qwen36", "qwen35-test"])
+        self.assertEqual(list(self.setup.OWN_PATH_FAMILIES), ["qwen36-strata", "qwen35-test"])   # (PolyStrata: qwen36 is strata-poly's family)
         self.assertEqual((self.fam["arch"], self.fam["mtp"], self.fam["kv_bytes_per_token"], list(self.fam["models"])), ("qwen35moe", 2, 90112, ["UD-Q4"]))
         self.assertEqual(self.fam["file"].format(q="UD-Q4"), "Q4-model.gguf")
         url = self.fam["hf"] + "Q4-model.gguf"
@@ -258,7 +264,7 @@ class OwnPathModel(Base):
         self.assertEqual(self.setup.own_path_size(self.fam, 64.0), "UD-Q4")
 
     def test_the_built_in_qwen36_is_unchanged(self):
-        self.assertEqual(self.setup.OWN_PATH_FAMILIES["qwen36"], fresh_setup("setup_reference").OWN_PATH_FAMILIES["qwen36"])
+        self.assertEqual(self.setup.OWN_PATH_FAMILIES["qwen36-strata"], fresh_setup("setup_reference").OWN_PATH_FAMILIES["qwen36-strata"])
 
     def test_install_uses_the_feeds_pin_and_the_same_steps(self):
         calls, cfg = [], {}
@@ -415,7 +421,8 @@ class TerminalAndApp(Base):
 
     def test_without_a_list_the_table_is_the_same(self):
         s, rows = self.table()
-        self.assertEqual([r["family"] for r in rows], [f for f in fresh_setup("setup_reference").FAMILIES] + ["qwen36"])
+        ref = fresh_setup("setup_reference")   # Hy4-Flash is listed: terminal/data/hy4-sources.json ships a download source
+        self.assertEqual([r["family"] for r in rows], [*ref.FAMILIES, "qwen36-strata", *ref.HY4_FAMILIES])
         self.assertTrue(all("available" not in r for r in rows))
 
     def test_a_cached_list_adds_its_sizes_after_the_built_in_ones_and_hides_what_cannot_run(self):

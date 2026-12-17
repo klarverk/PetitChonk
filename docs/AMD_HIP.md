@@ -1,29 +1,23 @@
 # AMD Radeon: the HIP backend
 
-Strata runs on AMD Radeon cards through its HIP backend, the same engine as on NVIDIA compiled for AMD. This page is for
+PolyStrata runs on AMD Radeon cards through its HIP backend, the same engine as on NVIDIA compiled for AMD. This page is for
 people with an RX 6000, 7000 or 9000 card or a Radeon AI PRO R9700, and for anyone building the engine from source.
 The Ryzen AI Max "Strix Halo" APU has its own page: [STRIX_HALO.md](STRIX_HALO.md). Integrated Radeon chips in mini PCs are
 covered under [Integrated GPUs](#integrated-gpus-mini-pcs).
 
 ## Quick start
 
-Use the matching [desktop app or Terminal](INSTALL.md). The engine package carries the HIP runtime, so only the AMD
-graphics driver must be installed (Windows: [AMD Software: Adrenalin Edition](https://www.amd.com/en/support/download/drivers.html);
-Linux: the kernel's amdgpu driver, no ROCm install). Terminal:
+The same setup as on NVIDIA ([INSTALL.md](INSTALL.md#amd-cards)): double-click `START-HERE.bat` on Windows, run `./setup.sh` on
+Linux. Only the AMD graphics driver must be installed (Windows: [AMD Software: Adrenalin Edition](https://www.amd.com/en/support/download/drivers.html);
+Linux: the kernel's amdgpu driver, no ROCm install).
 
-```sh
-strata launch --plan       # shows what would happen, changes nothing
-strata launch              # sets up and serves
-```
+Setup picks `--backend hip` by itself on a PC with no NVIDIA card PolyStrata can use; `--backend hip` chooses it on a PC that
+has both. Other AMD architectures and mixed AMD/NVIDIA runs are not supported.
 
-Source checkout on Linux ([SOURCE_INSTALL.md](SOURCE_INSTALL.md#amd-cards)):
-
-```sh
-./setup.sh --backend hip
-```
-
-Setup picks `--backend hip` by itself on a PC with no NVIDIA card Strata can use. Other AMD architectures and mixed AMD/NVIDIA
-runs are not supported. Use the [package table](#ready-made-packages) to match your card.
+- **Windows:** Qwen3.8-Flash-Next runs on the Strata project's ready-made HIP engine, which setup downloads for the card
+  ([packages](#ready-made-packages)). PolyStrata's own models run on strata-poly, which setup compiles on the PC for the card
+  ([Windows](#windows)).
+- **Linux:** setup compiles the engine for the card ([Install with setup](#install-with-setup-source-checkout-linux)).
 
 ## Supported cards
 
@@ -45,9 +39,10 @@ Strix Point (890M / 880M, gfx1150) and Krackan (860M / 840M, gfx1152) are named 
 <a id="ready-made-packages-023"></a>
 ## Ready-made packages
 
-The Terminal one-liner and `strata update` pick the package whose GPU code covers the card. The app installer
-(`Strata-0.2.16-windows-x64-setup.exe`, `Strata-0.2.16-linux-x86_64.AppImage`) has no engine inside: on its first start the app
-downloads the matching package for the card. You can also press **Update engine** in Settings (or run `strata update`).
+These are the Strata project's packages of the Qwen3.8-Flash-Next engine, published in its signed update feed. On Windows,
+setup takes the one whose GPU code covers the card (`engine_from_feed` in `terminal/setup.py`), checks its signature and
+test-starts it (a release that still carries the single `strata-windows-x64-hip.zip` is read as before). On Linux setup
+compiles the engine instead. The Strata project's own app and Terminal install these packages too.
 
 | Package (variant) | OS | GPU code inside | ROCm |
 | --- | --- | --- | --- |
@@ -101,9 +96,9 @@ prompt-speed run with `on` and `off` from an RX 7000 or Strix Halo card.
 | Step | What setup does |
 | --- | --- |
 | Detection | Finds the card through the kernel's KFD topology. Integrated Radeon GPUs are listed as not supported (Strix Halo has its own page). |
-| ROCm | Uses a system ROCm 7 in `/opt/rocm` (or `$ROCM_PATH`) with hipcc and hipBLAS when present. Otherwise, or when it is older than 7.0, installs ROCm into `.venv` from AMD's TheRock wheels (about 10 GB, no sudo). |
+| ROCm | Uses a system ROCm 7 in `/opt/rocm` (or `$ROCM_PATH`) with hipcc and hipBLAS when present. Otherwise, or when it is older than 7.0, installs ROCm into `terminal/.venv` from AMD's TheRock wheels (about 10 GB, no sudo). |
 | Engine | Compiles it for the card's architecture (10-20 minutes, once; again when you pick another architecture). Needs a C++ compiler and git (`sudo apt install build-essential git`). |
-| Tuning table | Uses `tools/hip/<arch>-hipblaslt-<version>.txt` only when it matches both the architecture and the installed hipBLASLt version. Otherwise it says so and uses plain hipBLAS. On gfx103x the same role falls to a rocBLAS table. |
+| Tuning table | Uses `terminal/tools/hip/<arch>-hipblaslt-<version>.txt` only when it matches both the architecture and the installed hipBLASLt version. Otherwise it says so and uses plain hipBLAS. On gfx103x the same role falls to a rocBLAS table. |
 | Pictures | On by default. CPU reader under 24 GB of VRAM, GPU reader from 24 GB; `--vision gpu` / `--vision cpu` switch it. If the GPU reader cannot start, the CPU reader is used. |
 
 TheRock wheel index per family: `gfx110X-dgpu` (gfx1100, gfx1101), `gfx120X-all` (gfx1200, gfx1201), `gfx103X-all`
@@ -128,11 +123,16 @@ reused. The Monitor shows the card's load, VRAM, temperature and power from Linu
 
 ## Windows
 
-Install the [app](INSTALL.md) (`Strata-0.2.16-windows-x64-setup.exe` from the
-[release page](https://github.com/Niko1221/Strata/releases/latest); it downloads the engine for the card), or
-install the [Terminal](INSTALL.md#the-terminal) and run `strata launch`. You need Windows 10 or 11 (64-bit), a supported card
-and a current AMD driver. No ROCm or HIP SDK, no compiler, no admin rights. `START-HERE.bat --backend hip` is a
-source-checkout option for developers, not a way to start the released app.
+An AMD card on Windows is set up like an NVIDIA one: download PolyStrata and double-click `START-HERE.bat`. On a PC with
+no NVIDIA card PolyStrata can use, the AMD card is chosen by itself; with both, `--backend hip` chooses it. You need Windows
+10 or 11 (64-bit), a supported card and a current AMD driver. No ROCm or HIP SDK and no admin rights.
+
+- **Engine for Qwen3.8-Flash-Next:** the Strata project's ready-made HIP engine for the card ([packages](#ready-made-packages)),
+  into `terminal\engine\`. It carries the ROCm libraries it needs. `START-HERE.bat --backend hip --build` compiles it on the
+  PC instead (below).
+- **Engine for PolyStrata's own models:** strata-poly, compiled on the PC for the card into `terminal\engine-poly\`, again only
+  when its source changes. It needs the Visual Studio C++ build tools (2019 or 2022, workload "Desktop development with
+  C++"); setup stops and says so when they are missing. ROCm comes from AMD's TheRock wheels in `terminal\.rocm-win`.
 
 - **Detection:** setup reads the display adapters Windows lists. An integrated Radeon is listed as not supported, except Strix
   Halo ([STRIX_HALO.md](STRIX_HALO.md)). Phoenix / Hawk Point (780M / 760M) is not supported on Windows; on Linux it has an
@@ -140,14 +140,20 @@ source-checkout option for developers, not a way to start the released app.
 - **HIP runtime:** the engine folder holds its own `amdhip64_7.dll` and `amd_comgr.dll`, because Windows looks in the
   program's folder before System32, where some AMD drivers install an `amdhip64_7.dll` that crashes the bundled libraries. The
   engine log names the runtime it loaded (`strata generate: HIP runtime ...`).
-- **Before the model download,** setup runs `engine\strata-device.exe --list-devices`. If the HIP runtime does not see the
+- **Before the model download,** setup runs `terminal\engine\strata-device.exe --list-devices`. If the HIP runtime does not see the
   card, setup stops and points to the driver. With an integrated Radeon, a discrete card is HIP device 1, not 0; `--gpu N` and
   the config's `"gpu"` are HIP numbers.
-- **Several cards:** use the app's card selector or `strata launch --gpu 0,1`. [MULTI_GPU.md](MULTI_GPU.md) lists the
+- **Several cards:** `START-HERE.bat --gpus 0,1`, or setup's question. [MULTI_GPU.md](MULTI_GPU.md) lists the
   combinations measured. A tested Linux pair does not validate the same pair on Windows.
 - **VRAM budget:** `hipMemGetInfo` on Windows does not subtract what the desktop and other programs hold. The engine lowers
   the free figure by what Windows' video memory budget for the process withholds (logged once). `STRATA_WDDM_BUDGET=0` turns
-  that off.
+  that off. The budget does not always count the other programs: on an RX 9070 XT it stayed at 15,419 of 16,304 MiB
+  while the desktop held 2.5 GB, and prompts were read at a third of their speed. strata-poly therefore also lowers the
+  free figure by what the other processes hold on the card (the "GPU Adapter Memory" counter minus this process's own
+  use) and a 1,024 MiB margin, whichever of the two takes more, for each card on its own (logged once per card:
+  `other programs hold N MiB of card D`; the counter is read again at most once a second). `STRATA_WDDM_OTHERS=0`
+  leaves that out (`STRATA_WDDM_BUDGET=0` turns off only the budget's share), and `STRATA_WDDM_MARGIN_MIB=N` sets
+  the margin.
 - **Pinned expert arena (#3431):** the HIP runtime gives each page-locked range of the arena a second address for the GPU, and
   it takes any pointer of the process inside that range for the arena. Through engine 0.1.54 about one start in ten on an RX
   7900 XTX had the engine thread's stack there (the same symptom was reported on an R9700): every long prompt was then read
@@ -159,7 +165,7 @@ source-checkout option for developers, not a way to start the released app.
 - **WMMA prompt attention** is opt-in on Windows (`STRATA_HIP_WMMA=1`); it is the default on gfx12 on Linux.
 
 **Reporting a Windows AMD run.** Give your card, the driver version (AMD Software > System), the output of the two commands
-below (from the Strata folder, after `set PATH=%CD%\engine\rocm\bin;%PATH%`), the end of `strata-<model>.log`, and the speed
+below (from the `terminal` folder of PolyStrata, after `set PATH=%CD%\engine\rocm\bin;%PATH%`), the end of `strata-<model>.log`, and the speed
 lines the server window prints for a first answer.
 
 ```bat
@@ -168,8 +174,8 @@ engine\strata-device.exe --selftest
 ```
 
 **Building it yourself.** `START-HERE.bat --backend hip --build` compiles the engine on this PC (Visual Studio 2022
-Build Tools with the C++ workload, Python, git; no admin, no AMD GPU): AMD's TheRock wheels go into `.rocm-win`, the
-build into `build-hip-win`, and later runs keep that build (it is compiled again when the source changes).
+Build Tools with the C++ workload, Python, git; no admin, no AMD GPU): AMD's TheRock wheels go into `terminal\.rocm-win`, the
+build into `terminal\build-hip-win`, and later runs keep that build (it is compiled again when the source changes).
 `terminal\tools\hip\build_windows.bat` builds and packages `dist\strata-windows-x64-hip.zip`.
 `START-HERE.bat --backend hip --prebuilt dist\` installs that one.
 `terminal\tools\hip\build_windows.bat tests` also builds the HIP tests. `STRATA_HIP_ARCHS` picks other architectures; for the RX 6000
@@ -214,6 +220,12 @@ ctest --test-dir build-hip --output-on-failure --timeout 60 -E '^(ple_parity|pla
 ```
 
 `ple_parity` needs an external model fixture. `platform_memory_test` needs a memlock limit above the shell's default.
+
+### Hy4-Flash: experts on multiple AMD GPUs
+
+`strata-hy4 --gpus 0,1` (or `--gpus 2` / `--devices 0,1`) distributes routed experts across all selected AMD GPUs by default (`HY4_HIP_PEERS=1`). When PCIe peer access (`hipDeviceCanAccessPeer`) is available, partial activations transfer directly with `hipMemcpyPeerAsync`; when peer access is unavailable (or disabled with `HY4_PEER_NO_P2P=1`), the runner falls back automatically to async pinned host bounce buffers.
+
+Each peer card reserves workspace memory sized automatically for the active prefill chunk (`Tc`); set `HY4_PEER_RESERVE_MB` to override the per-peer reserve explicitly.
 
 ## Model and serving configuration
 
@@ -266,7 +278,7 @@ machine then swaps or stalls, raise it. Re-check after a ROCm update.
 | --- | --- | --- |
 | `STRATA_SH_STREAM=1` | Off on HIP, except the gfx1151 table | Shared-expert fork on its own stream. Output is identical; speed goes both ways by PC. `./setup.sh --calibrate` measures it and writes it to the config's `"env"` only when it wins by more than 3%. |
 | `STRATA_MTP_SIDE_STREAM` | Off on HIP, on for gfx103x | `=0` turns it off on gfx103x, `=1` creates it on another HIP card |
-| `STRATA_DENSE_MMQ=1` | Off | Dense GGUF prompt projections through int8 MMQ kernels instead of dequantize + hipBLAS. Greedy text can diverge after a few dozen tokens (q8_1 rounding). |
+| `STRATA_DENSE_MMQ=1` | No effect since 0.2.16 | The engine has no MMQ kernels any more, so the dense prompt projections always run as dequantize + hipBLAS. Before 0.2.16 this switched them to int8 MMQ kernels. The engine says so at start-up when the setting is on. |
 | `STRATA_HIP_ADAPT_KERNEL_COPY=1` | Off | Adaptive-tier swaps copied by a kernel instead of the SDMA engine; a workaround for a gfx1030 hang with MMQ prompts and adaptive swaps (untested by the reporter) |
 
 **Why `STRATA_SH_STREAM` goes both ways.** The fork has to hide something. With experts on the CPU in the window, the shared expert forks
@@ -297,7 +309,7 @@ them in the server config's `env`, or in the shell.
 | Switch | Cards | Default | Effect |
 | --- | --- | --- | --- |
 | `STRATA_HIP_WMMA` | gfx12; gfx11 on request | gfx12 Linux: on with int8 KV. Windows and gfx11: `=1` | QSA prompt attention on the matrix cores. `=0` off; `=auto` takes it only for batches of `STRATA_HIP_WMMA_MIN_Q` (64) or more queries. Not bitwise: greedy text can differ from about token 50 on. |
-| `STRATA_PF_FUSED` | gfx12 native IQ packs; integrated gfx11 | gfx12 Linux: on for IQ3_S, IQ3_XXS and Q2_0 gate/up. Integrated gfx11 on Linux (Radeon 780M / 760M gfx1103, 890M / 880M gfx1150, Strix Halo gfx1151): on. IQ2 formats on gfx12, discrete gfx11 and Windows (the Strix Halo on Windows has it in its own set): `=1` | Prompt experts on int8 matrix-core kernels instead of MMQ. `=0` keeps MMQ; `STRATA_PF_FUSED_NATIVE=0` keeps MMQ with the flag set. Radeon 780M, Q2_0: prompt x1.30 at 2K tokens and x1.13 at 8K, no change at 300 and 1,000 tokens; forced-token KL against the FP16 path (24 prompts of 2,048 tokens, 64 tokens each) 0.0060 against 0.0054 for MMQ (ratio 1.10, 95% CI 0.93 to 1.37). The 890M / 880M and Strix Halo take it by the same rule and were not run. |
+| `STRATA_PF_FUSED` | gfx12 native IQ packs; integrated gfx11 | gfx12 Linux: on for IQ3_S, IQ3_XXS and Q2_0 gate/up. Integrated gfx11 on Linux (Radeon 780M / 760M gfx1103, 890M / 880M gfx1150, Strix Halo gfx1151): on. IQ2 formats on gfx12, discrete gfx11 and Windows (the Strix Halo on Windows has it in its own set): `=1` | Prompt experts on int8 matrix-core kernels instead of MMQ. `=0` keeps MMQ in a build that has it (the release builds of 0.2.16 and later have none: `=0` there runs the prompt experts on the native int8 kernels, #6251); `STRATA_PF_FUSED_NATIVE=0` keeps MMQ with the flag set. Radeon 780M, Q2_0: prompt x1.30 at 2K tokens and x1.13 at 8K, no change at 300 and 1,000 tokens; forced-token KL against the FP16 path (24 prompts of 2,048 tokens, 64 tokens each) 0.0060 against 0.0054 for MMQ (ratio 1.10, 95% CI 0.93 to 1.37). The 890M / 880M and Strix Halo take it by the same rule and were not run. |
 | `STRATA_SCORES_THREAD` | gfx12, gfx1100 | gfx12: on; gfx1100: `=1` | Exact long-prompt QSA scorer (below). `=0` off. |
 | `STRATA_SELECT_WMMA=1` | gfx12 | Off | Matrix-core block scorer for the QSA top-k; selects slightly differently |
 | `STRATA_HC_Q8` | gfx12, gfx1151 | On | 8-bit hyper-connection weights; `=0` restores the bf16 read ([below](#strix-halo-8-bit-hyper-connection-weights-default-on-gfx1151)) |
@@ -501,7 +513,7 @@ before it installs a model.
 - The attention caches take their VRAM at load on an AMD card (`--kv-whole`; setup writes it into the config and
   adds it to an older one on update). On NVIDIA they grow with the conversation, and the expert cache gives VRAM
   up to them as it grows; on ROCm the VRAM that `hipMemUnmap` and `hipMemRelease` give back never returns to the
-  free pool (an RX 7600 showed 48 MiB free after releasing 1 GiB, [#13](https://github.com/VecSzn/PolyStrata/issues/13)), so a long prompt was refused
+  free pool (an RX 7600 showed 48 MiB free after releasing 1 GiB, [#13](https://github.com/simplexai-labs/PolyStrata/issues/13)), so a long prompt was refused
   with "no VRAM for the attention cache". With the caches whole, 32K of context fits on 8 GB beside 4,592 of
   Qwen3.6's 10,496 experts (4.4 GiB).
 - On Linux a card whose BAR does not cover its VRAM (a PC without Resizable BAR; the kernel log says
@@ -512,6 +524,26 @@ before it installs a model.
   The engine now waits after it maps a piece (`Engine::vmm_settle()`: an ordinary allocation, which the kernel does
   wait for). `STRATA_VMM_SETTLE=0` leaves the wait out. An engine from before that runs there with
   `--vram-reserve-mib 512`, which keeps the cache from growing.
+- Under WSL2 (ROCm 7.2.4 with librocdxg: `/dev/dxg` and no `/dev/kfd`) ROCm refuses `hipMemSetAccess` on a piece
+  mapped after a larger one in the same reservation, so every piece of a reservation is made one size there (the
+  expert cache had lost its last 64 MiB piece, and an attention cache grown to its end failed).
+  `STRATA_VMM_EQUAL_PIECES=all` (or `1`) or `=0` turns that on or off on any Linux HIP build.
+- On native Linux ROCm 7.2.4 (`/dev/kfd`, RX 9070 XT) the expert cache's shorter last piece is refused the same way, so
+  `STRATA_GPU_EXPERTS=N` was refused for every N. The expert cache's pieces are now all one size on every Linux HIP
+  build (64, 32 or 16 MiB, whichever holds the most under free VRAM minus the reserve); the other reservations map as
+  before there. `STRATA_VMM_EQUAL_PIECES=0` turns that off on native Linux (WSL2 is as above);
+  `=arena` asks for only that on any Linux HIP build.
+- On NVIDIA the buffers only a prompt uses (about 300 MB of Qwen3.6's at a prompt batch of 2,048) go to the expert
+  cache between prompts. A HIP build keeps them: with them lent, strata-poly crashed inside the HIP runtime's kernel
+  launch under WSL2 (a SIGSEGV in `libamdhip64`, RX 9070 XT, some experts in RAM), and the access violation in
+  `amdhip64_7.dll` on the first long prompt on Windows
+  ([#305](https://github.com/simplexai-labs/PolyStrata/issues/305)) fits the same path.
+- hipBLASLt loads a product type's kernels at its first call. On Windows (RX 9070 XT, ROCm 10.2.0a20260930) the
+  first single-precision product of a prompt took 4 s on one CPU thread with the card idle, inside the first prompt
+  of every strata-poly process. strata-poly now makes one small product of each kind the prompt uses (halves into
+  floats, and floats) while it loads, on HIP builds: there the first 302-token prompt took 1.35 s instead of 5.0 s
+  and the 2,048-token one 3.4 s instead of 7.2 s, and the load 11.6 s instead of 8.1 s (Inkling 2 Mini IQ4_NL,
+  `--vram-reserve-mib 3072`). `STRATA_POLY_WARMUP=0` leaves those products out.
 - Opt-in `--vram-pool` (strata-poly, VMM): the engine claims the card's VRAM once at load, as 2 MiB
   handles, and keeps it for the whole run. The attention caches and the expert cache trade handles of that pool as the
   context grows and shrinks, and nothing is released to the card, so the "released VRAM never returns" above does not
@@ -521,7 +553,9 @@ before it installs a model.
   to 6,956 MiB while 3.4 GiB were claimed), and memory past it is moved out to system RAM: sized from the card's free
   VRAM, a margin of 256 MiB left the process 150 MiB over its budget and 2.4 GB were moved out (decode 6 tokens/s).
   The pool is capped at what the model can use (every expert slot, the caches' whole address range and 512 MiB), so a
-  card that holds the model keeps the rest. Measured on that RX 5700 XT (Ryzen 5 3600X, 32 GB, Windows 11), Tiel
+  card that holds the model keeps the rest, and at the card's free VRAM less the margin: on an RTX 4070 Laptop
+  (8 GB, Windows 11) the budget's usage did not grow while the pool was claimed, the pool took 13,204 MiB with
+  4,760 MiB free, and every prompt past a few dozen words failed with "no VRAM for the prompt products' work memory". Measured on that RX 5700 XT (Ryzen 5 3600X, 32 GB, Windows 11), Tiel
   Coder 35B-A3B UD-Q4_K_XL, `--max-context 262144 --kv q8_0`, a 34K-token prompt between short chats:
   `--vram-reserve-mib 2048` without the pool held 1,172 experts and wrote 40 to 46 tokens/s after the prompt;
   `--vram-pool` with a margin of 256 MiB held 1,882 and wrote 50 to 53, with the same 648 MiB of shared GPU memory and
@@ -536,7 +570,7 @@ before it installs a model.
   116K tokens read and answered with no error. Those cards have no Resizable BAR: there a mapping is not usable the
   moment it is made, and the pool needs the wait for it (`Engine::vmm_settle()`, above). That is the pool's only run on Linux ROCm so far.
 - Measured by the port's author on an RX 7600 (gfx1102, 8 GB; Ryzen 5 5600X, 30 GB of RAM) with the README's
-  benchmark, `--kv-whole` on ([#13](https://github.com/VecSzn/PolyStrata/issues/13)):
+  benchmark, `--kv-whole` on ([#13](https://github.com/simplexai-labs/PolyStrata/issues/13)):
 
   | Model | Short chat, writes | After a 32K prompt, reads / writes |
   | --- | --- | --- |
@@ -645,6 +679,7 @@ Other gfx103x and RDNA2-adjacent cards (community reports):
 | --- | --- |
 | gfx1031, RX 6700 XT 12 GB (#524, #1027) | Setup knows it (`gfx103X-all` wheels, unvalidated). IQ2_XS on ROCm 7.2.4: decode 30-32 tok/s, prompt about 300 tok/s, 6 of 6 needles. The default list of `build_windows.bat` includes it. |
 | RX 6800M 12 GB, Windows, self-built (#915, #1078) | Q2_0: decode 9-27 tok/s, prompt 50-114 tok/s; experts stream from disk with 31 GB RAM |
+| gfx1030, Radeon Pro V620 32 GB, Windows 11 | Windows names it "AMD Radeon Pro V620", which no name rule maps; setup and Control read its PCI id 0x73A1 as gfx1030. Ryzen 7 7840HS, 62 GB RAM, driver 32.0.12033.5037, the card on a 2.8 GB/s host-to-device link (the engine's PCIe probe). GSQ-RCO IQ2_XS, `--max-context 262144 --kv k8v4 --kv-resident 32768`, MTP with `--spec 4 --spec-min-p 0.5`, `--conversation-cache-mib 23000`, a speed-projection control vector (`--cvec-mode project`). Engine 0.1.41: decode 47-60 tok/s, prompts of 43K-118K tokens 308-324 tok/s. Engine 0.1.44.1: decode 39-55 tok/s; a 20K-token prompt 395 tok/s; with `STRATA_HIP_PROMPT_F16=1`, prompts of 44K and 46K tokens 650 and 534 tok/s. Read from the server log, not a benchmark run |
 | gfx1032, RX 6600 / 6600 XT / 6650 XT (#1375) | Unvalidated. In the ready-made RX 6000 engine from 0.2.16 (built, not tested on a real RX 6600). One RX 6650 XT 8 GB (Fedora, ROCm 7.1.1) built the engine for gfx1032 and served a model end to end; no parity or KL run. Ran under Windows as the helper expert GPU of an RX 6800 ([SECOND_GPU.md](SECOND_GPU.md)): +8-18% decode over the 6800 alone. |
 | gfx1150, Radeon 890M (#1217) | Builds and runs as an unvalidated target. MINISFORUM N5 PRO, 96 GB, TheRock ROCm 7.14.1, IQ3_XXS: decode 15-19 tok/s, prompts 125-130 tok/s on plain hipBLAS and 1.5-1.7x faster with `gfx1150-hipblaslt-100401.txt`. Setup does not install for it: build with `-DCMAKE_HIP_ARCHITECTURES=gfx1150` and point `STRATA_HIPBLASLT_TUNING` at the table. [Report](bench-results/2026-10-07-community-gfx1150/README.md). |
 | gfx1152, Radeon 860M / 840M (#1625) | Builds with a warning; portable kernels; no report; setup does not install for it |
@@ -653,14 +688,14 @@ On Windows, setup's ready-made engine runs an RX 6800 beside a 780M iGPU (HIP nu
 - **gfx1032** (RX 6600 / 6600 XT / 6650 XT): setup knows it (the `gfx103X-all` wheels, unvalidated). One owner ran it
   on Fedora with an RX 6600 XT 8 GB and 32 GB DDR5: setup built the engine for gfx1032 from the `gfx103X-all`
   7.13.0a20260515 wheels, and Qwen3.6 UD-Q4_K_M on strata-poly wrote at 69 tok/s over a 2,331-token answer with
-  71.1% of the experts from VRAM ([discussion 49](https://github.com/VecSzn/PolyStrata/discussions/49)). The card
+  71.1% of the experts from VRAM ([discussion 49](https://github.com/simplexai-labs/PolyStrata/discussions/49)). The card
   needs no `HSA_OVERRIDE_GFX_VERSION`. One left in the shell from an older guide (10.3.0 makes the card a gfx1030)
   stops this engine at the first request with `rms_norm: device kernel image is invalid`; unset it.
 - **gfx1010** (RX 5600 XT / 5700 / 5700 XT, RDNA1): setup knows it (unvalidated). One owner ran an RX 5700 XT 8 GB
   under Windows 11, the engine compiled for gfx1010 from AMD's TheRock 10.2.0a20260930 Windows packages with no
   patch: the official suite at 32K for Qwen3.6, Ornith, Tiel Coder and Gemma 4, 132 requests with no errors, short
-  chats written at 28.6 to 31.4 tok/s ([PR 102](https://github.com/VecSzn/PolyStrata/pull/102),
-  `bench/results/2026-10-27-community-rx5700xt-windows-qwen36-q3`). On Linux it takes the `gfx101X-dgpu` wheels and
+  chats written at 28.6 to 31.4 tok/s ([PR 102](https://github.com/simplexai-labs/PolyStrata/pull/102),
+  `docs/bench-results/2026-10-27-community-rx5700xt-windows-qwen36-q3`). On Linux it takes the `gfx101X-dgpu` wheels and
   has not been tried.
 
 ## gfx906 (Instinct MI50 / MI60, Radeon VII): wave64, built from source
@@ -735,7 +770,7 @@ CASES=$(awk 'NR>2 {printf " --case %s,%s,%s,%s,%s", $1, $5, $2, $3, $4}' termina
 ```
 
 The file's second line names the architecture and version (`STRATA_HIPBLASLT_TUNING_V1 gfx1201 100401`). Save it as
-`tools/hip/<arch>-hipblaslt-<version>.txt` for setup, or point `STRATA_HIPBLASLT_TUNING` at it. Compare the prompt speed with and
+`terminal/tools/hip/<arch>-hipblaslt-<version>.txt` for setup, or point `STRATA_HIPBLASLT_TUNING` at it. Compare the prompt speed with and
 without it before keeping it. For an engine package, `tools/packaging/stage_tuning.py` (Linux) and `terminal/tools/hip/package_windows.py`
 copy the tables that match the bundled hipBLASLt into the package's `tuning/` folder. `STRATA_HIPBLASLT_VERBOSE=1` reports
 fallbacks; look for `fallbacks=0`. The test `hip_prefill_hipblaslt_gemm` is a smoke test (it checks 2 rows), and it does not
@@ -748,6 +783,7 @@ Tables in `terminal/tools/hip`:
 | `gfx1100-hipblaslt-100100.txt`, `-100200.txt`, `-100202.txt` | RX 7900 XTX | 100202 is for system ROCm 7.2.4 |
 | `gfx1100-hipblaslt-100401.txt` | RX 7900 XTX, ROCm 10.0.0 | 43 rows; setup uses it only with hipBLASLt 1.4.1 |
 | `gfx1100-hipblaslt-100500.txt` | RX 7900 XTX, ROCm 10.2.0a20261003 nightly | 32 rows |
+| `gfx1101-hipblaslt-100500.txt` | RX 7800 XT, Windows, ROCm 10.2.0a20260930 (hipBLASLt 1.5.0) | 32 rows, calibrated on one card; opt-in. Per-GEMM 1.3x to 15.5x against plain hipBLAS; end-to-end prompt speed was unchanged where the expert copies dominate (16 GB card, Qwen4-35B-A3B UD-Q2_K_XL). |
 | `gfx1201-hipblaslt-100202.txt` | R9700, for hipBLASLt 1.2.2 | 24 of the gfx1100 table's 26 shapes |
 | `gfx1201-hipblaslt-100500.txt` | R9700, ROCm 10.2.0a20260914 (`gfx120X-all` nightly) | 32 rows. The engine can check only the version number, so recalibrate for a different 1.5.0 build. |
 | `gfx1200-hipblaslt-100202.txt` | RX 9060 XT | See [Community-validated cards](#community-validated-cards) |
@@ -777,23 +813,31 @@ clocks are still ramping. The first fresh prompt after a model loads is also not
 ### rocBLAS table (gfx103x)
 
 On RDNA2 the prompt GEMMs run through rocBLAS in FP16, and hipBLASLt has no gfx1030 kernels. The rocBLAS table does for
-rocBLAS what the table above does for hipBLASLt. A table is valid for one architecture and one rocBLAS build (the full
-version string, tweak hash included), so calibrate it on the card with the rocBLAS the engine loads (`/opt/rocm/lib` is
-rocBLAS 5.6.0.8d1ae90e on ROCm 10.0.0):
+rocBLAS what the table above does for hipBLASLt. A table is valid for one architecture and one rocBLAS build - packaged
+builds make that identity easy to mistake, see below - so calibrate it on the card with the rocBLAS the engine loads
+(`/opt/rocm/lib` is rocBLAS 5.6.0.8d1ae90e on ROCm 10.0.0):
 
 ```sh
 cmake --build build-hip --target tune_rocblas
-LD_LIBRARY_PATH=/opt/rocm/lib ./build-hip/tune_rocblas --tuning-out table.txt   # 14 shapes x 8 token buckets, about 5 min
+LD_LIBRARY_PATH=/opt/rocm/lib ./build-hip/tune_rocblas --tuning-out table.txt   # 14 shapes x 12 token buckets, about 15 min
 ```
 
-The tool times rocBLAS's default kernel and every solution the library lists for each shape at T = 256 ... 8192 (`--case
+The tool times rocBLAS's default kernel and every solution the library lists for each shape at T = 256 ... 16384 (`--case
 T,N,K,ldy` adds a shape, `--tokens` changes the buckets), checks the fastest against the default's output, and writes one row
 per shape and bucket: the winning solution where it beats the default by `--min-gain` (1.05), `default` otherwise. The header
 names the architecture and version (`STRATA_ROCBLAS_TUNING_V1 gfx1030 5.6.0.8d1ae90e`). Save it as
-`tools/hip/<arch>-rocblas-<version>.txt` (trailing dots dropped) for setup, or point `STRATA_ROCBLAS_TUNING` at the file.
-`STRATA_ROCBLAS_VERBOSE=1` prints the solution picked per shape and a `tuned_launches=... fallbacks=...` summary at exit. A
+`terminal/tools/hip/<arch>-rocblas-<version>.txt` (trailing dots dropped) for setup, or point `STRATA_ROCBLAS_TUNING` at the file.
+`STRATA_ROCBLAS_VERBOSE=1` prints the solution picked per shape (or `default kernel; no row for T=... N=... K=... ldy=...`) and a `tuned_launches=... fallbacks=...` summary at exit; a read at the prompt lengths you use lists every (T, N, K, ldy) the engine calls, which is the way to check that a table covers them (a row matches N, K and ldy exactly; T goes to the nearest bucket). A
 solution rocBLAS refuses at run time falls back to the default kernel for that call, and after three refusals for good.
 `hip_prefill_rocblas_gemm` (with `STRATA_ROCBLAS_TUNING` set) is the smoke test.
+
+**Build identity.** A packaged rocBLAS can report a bare version string: a ROCm-distribution or Nixpkgs rocBLAS 7.2.x
+reports `5.2.0.` on every rebuild, with no tweak hash, and the table's version gate matches exactly that string. Solution
+**indices are per-build** - they index the kernel set the library was built with - so a rebuilt library under an unchanged
+version string can move every index. A table calibrated against the previous build then keeps loading (the gate passes)
+while its indices name the wrong kernels: the symptom is `rocBLAS solution ... refused (status 11)` at each tuned shape, a
+default-kernel fallback after three refusals, and no wrong results. Re-run `tune_rocblas` against the exact library the
+engine loads after any rebuild of the rocBLAS package, even when the version string did not change, and replace the table.
 
 Shipped: `gfx1030-rocblas-5.6.0.8d1ae90e.txt` (ROCm 10.0.0, the `/opt/rocm` setup installs on Ubuntu), measured on an RX 6900 XT.
 Other gfx1030 cards run it too, but a table calibrated for them may pick differently; `tune_rocblas` makes one in about 5

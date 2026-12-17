@@ -12,18 +12,18 @@ Everything else (attention, GDN, shared experts, routers, the head) stays in the
 Choose a ready-made pack with the Terminal. Manual conversion below needs a source checkout.
 
 ```sh
-strata launch --family nvfp4 --model NVFP4
+START-HERE.bat --setup --family nvfp4 --model NVFP4        # Linux: ./setup.sh --setup ...
 ```
 
 | Size in setup and the app | Name | Source |
 | --- | --- | --- |
-| `NVFP4` | NVFP4 (Strata's version) | GPTQ-quantized pack, `Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata` |
+| `NVFP4` | NVFP4 (PolyStrata's version) | GPTQ-quantized pack, `Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata` |
 | `NVFP4-NVIDIA` | NVFP4 (NVIDIA's version) | `nvidia/Qwen3.8-Flash-Next-NVFP4` quantizes the routed experts the same way (NVFP4, group 16; other layers BF16, PLE table FP8, MTP experts FP8). Setup offers it as the ready-made pack `Maximilian228/Qwen3.8-Flash-Next-NVIDIA-NVFP4-Strata`. |
 | `NVFP4-QAD` | NVFP4 (NVIDIA, trained for FP4) | `nvidia/Qwen3.8-Flash-Next-FP4-Local`, converted on your PC ([below](#nvidias-fp4-local-checkpoint)) |
 
 All three read pictures through the original model's picture reader file that setup downloads with them
 ([Images](#images)). The other sections of this page apply to all three unless they say otherwise. Setup runs a pack in
-the RAM-budget mode (`--resident-budget-gib`, the RAM less 24 GB, as for Unsloth's files) when the RAM is below the 68 GB
+the RAM-budget mode (`--resident-budget-gib`, the RAM less 17 GB, as for Unsloth's files) when the RAM is below the 68 GB
 of experts plus room.
 
 ## Getting a model by hand
@@ -36,6 +36,9 @@ python terminal/tools/iq_pack.py --gguf <model>.gguf --out <pack dir>
 - `nvfp4_convert.py` runs llama.cpp's own converter (`third_party/llama.cpp`, the commit setup pins) with the type
   policy the engine needs. The experts are repacked without loss. `terminal/tools/nvfp4_verify.py` compares them with the
   checkpoint bit for bit, and `terminal/tools/nvfp4_verify_gguf.py` checks the GGUF.
+  - Each tensor goes to a temporary file as it is converted, so the conversion needs about 3 GB of RAM, and free disk
+    for the GGUF twice (~76 GB each for Qwen3.8-Flash-Next). The temporary file is next to `--outfile`; `TMPDIR` puts
+    it on another disk.
   - The small projections the BF16 kernels read (routers, SSM gates, indexer, PLE and hyper-connection projections) are
     written as BF16.
   - Everything served natively goes to Q8_0: attention, `ssm_out`, the shared experts, the output head and the token
@@ -65,8 +68,8 @@ the bytes over PCIe. The PCIe share of the missed experts is therefore 0.25 for 
 0.55 the copy kernel was 40% of all GPU kernel time (nsys, 300-token decode). Measurements are in
 [History](#history--older-measurements).
 
-`STRATA_ROUTE_TAIL_SKIP` is off by default for NVFP4 experts, because it moves the answers by more than the quantization
-itself. `STRATA_ROUTE_TAIL_SKIP=7` turns it on.
+`STRATA_ROUTE_TAIL_SKIP` is off for NVFP4 experts, because it moves the answers by more than the quantization
+itself (the engine's own rule since 0.1.44; PolyStrata sets it off for every model since 0.2.17). `STRATA_ROUTE_TAIL_SKIP=7` turns it on.
 
 ## Where the global scales go
 
@@ -98,7 +101,7 @@ the architectures as given and runs on sm_121 too. A card without that unit's im
 against a 120a build) falls back to `w4a8` with a note.
 
 > **Measured on:** first-token KL divergence against `fp16`, 8 prompts (code and prose, 1K to 8K tokens). Hardware and
-> Strata version not recorded. The noise floor is the same `fp16` path cut into 4096-token chunks instead of 8192.
+> PolyStrata version not recorded. The noise floor is the same `fp16` path cut into 4096-token chunks instead of 8192.
 
 | Mode | KL mean | KL median | KL max | Top-1 agreement | Prefill, 4-8K prompts |
 | --- | --- | --- | --- | --- | --- |
@@ -136,7 +139,7 @@ to ggml-cpu's (`nvfp4_cpu_parity`, 0 of 1280x9 and 2560x9 rows differ on a Ryzen
 `native_experts.txt`), so the engine starts on such a CPU. The AVX-512 requirement belongs to the canonical Q2_0 pack
 only; a `--pack` folder without `native_experts.txt` is read as that pack, and the engine says so before it refuses.
 
-> **Measured on:** one expert's gate+up (1280 rows of 2560, cache-resident), AVX-512 CPU, Strata version not recorded.
+> **Measured on:** one expert's gate+up (1280 rows of 2560, cache-resident), AVX-512 CPU, PolyStrata version not recorded.
 > The pool itself is bound by DRAM.
 
 | Tokens | ggml-cpu | AVX-512 | Speedup |
@@ -191,6 +194,10 @@ too small for the blocks' E4M3 scales, and llama.cpp multiplies the product by t
   (`src/poly/mmq_nvfp4.cu`, built the way `mmq_nvfp4_w4a8.cu` above is). On an RTX 50 card (sm_120),
   `STRATA_PREFILL_NVFP4=w4a4` takes llama.cpp's FP4 x FP4 tiles on its FP4 tensor cores instead: the instance is built
   for 12.0a beside MXFP4's, and the rows' per-row float scale goes behind their FP4 blocks.
+- Prompt without llama.cpp's tiles (strata-poly's own `mmq_own.cu`, the default build): NVFP4 keeps the halves (and an
+  RTX 50 card its two-term FP4 products, `w4a4x2`); `STRATA_PREFILL_NVFP4=w4a8` takes the int8 kernel (`i8_mma.cuh`)
+  instead where the card has it, the weights exact and the activations int8 with a scale per 32 values. Before that
+  kernel took NVFP4, `w4a8` kept the halves in this build.
 - CPU experts: ggml-cpu's `ggml_vec_dot_nvfp4_q8_0`.
 - Global scales: a dense matrix's on its product (`Engine::lin()`). A routed expert's gate and up scales go on their
   products before the activation (`ExpertScales`, in each path's SwiGLU), and its down scale on its weight in the
@@ -199,7 +206,7 @@ too small for the blocks' E4M3 scales, and llama.cpp multiplies the product by t
 - Not built: Metal (no NVFP4 kernels); HIP (no NVFP4 prompt product, the batch goes through the decode kernels; not
   run here).
 
-Measured on lab-pro6000 (RTX PRO 6000 Blackwell Server Edition, sm_120, other users' jobs on the same card), with
+Measured on an RTX PRO 6000 Blackwell Server Edition (sm_120, other users' jobs on the same card), with
 `WhiskyAKM/LFM2.5-24B-A2B-NVFP4-GGUF` (every matrix NVFP4, no global scales).
 
 `poly_expert_parity`: every product against a double-precision one over ggml's dequantized weights. All of them
@@ -269,7 +276,7 @@ times the KL. The file is 2.2 GB smaller than UD-Q4_K_M, so a card that cannot h
 ## NVIDIA's FP4-Local checkpoint
 
 `nvidia/Qwen3.8-Flash-Next-FP4-Local` (setup size **NVFP4-QAD**) is NVIDIA's own retrained 4-bit model: ModelOpt 0.47
-safetensors, experts retrained by quantization-aware distillation. Strata reads it by converting it on the user's PC.
+safetensors, experts retrained by quantization-aware distillation. PolyStrata reads it by converting it on the user's PC.
 Nothing of NVIDIA's weights is redistributed (licenses: NVIDIA Open Model Agreement and Qwen Community License 1.0).
 
 What the checkpoint holds, and what `terminal/tools/nvfp4_local_pack.py` does with it:
@@ -288,7 +295,7 @@ about 110 GB of free disk beside the 102 GB download, which can be deleted after
 files on NVMe it took about 12 minutes.
 
 > **Measured on:** RTX PRO 5000 72 GB (Blackwell), 128K context, int8 KV, every expert in VRAM
-> (`terminal/tools/strata_bench.py`). Strata version not recorded.
+> (`terminal/tools/strata_bench.py`). PolyStrata version not recorded.
 
 | Measure | Result |
 | --- | --- |
@@ -323,9 +330,9 @@ PCIe share sweep at 262K context (decode tok/s):
 | 0.25 | 117 | 124 |
 | 0.10 | 112 | 118 |
 
-### Measured in Strata (2026-10-13)
+### Measured in PolyStrata (2026-10-13)
 
-> **Measured on:** the ready-made GPTQ pack (`--family nvfp4 --model NVFP4`), Strata 0.1.44 era. Quality on an RTX 3060
+> **Measured on:** the ready-made GPTQ pack (`--family nvfp4 --model NVFP4`), PolyStrata 0.1.44 era. Quality on an RTX 3060
 > box with `terminal/tools/quant_quality.py`: 4,995 teacher-forced positions of code, docs, English, other languages and an agent
 > transcript, against Unsloth's Q8_0.
 

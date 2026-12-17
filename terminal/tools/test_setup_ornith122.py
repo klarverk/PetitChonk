@@ -304,7 +304,7 @@ class NonInteractiveInstallFlow(unittest.TestCase):
         patches = [
             mock.patch.object(setup, "ROOT", self.t),
             mock.patch.object(setup, "GPU_PICK", None),
-            mock.patch.object(setup, "data_folder", lambda d: (self.t / "data", [])),
+            mock.patch.object(setup, "data_folder", lambda d, *a, **k: (self.t / "data", [])),
             mock.patch.object(setup, "installed_configs", lambda: []),
             mock.patch.object(setup, "gpus", lambda: found_gpus),
             mock.patch.object(setup, "amd_gpus", lambda *a: []),
@@ -316,6 +316,8 @@ class NonInteractiveInstallFlow(unittest.TestCase):
             mock.patch.object(setup, "pip_install", lambda *a, **k: None),
             mock.patch.object(setup, "get_llama_cpp", lambda: self.t / "llama.cpp"),
             mock.patch.object(setup, "build_engine_poly", fake_build),
+            # no ready-made strata-poly for this source (#181 asks the release on Linux too): the step compiles
+            mock.patch.object(setup, "get_poly_prebuilt", lambda gpu: False),
             mock.patch.object(setup, "download", fake_download),
             mock.patch.object(setup, "whole_shard", lambda s: True),
             mock.patch.object(setup, "check_shards", lambda shards: None),
@@ -384,6 +386,50 @@ class NonInteractiveInstallFlow(unittest.TestCase):
         self.assertIsNotNone(cfg)
         self.assertEqual(self.downloads, [])  # Zero downloads when local files are present
         self.assertEqual(len(self.verified_own), 3)  # Shards verified via verify_poly_own
+
+    def test_non_interactive_setup_kv_streaming(self):
+        gguf_dir = self.t / "local_gguf_kv"
+        sub = gguf_dir / "UD-Q3_K_XL"
+        sub.mkdir(parents=True)
+        for i in range(1, 4):
+            (sub / f"Ornith-1.5-122B-UD-Q3_K_XL-0000{i}-of-00003.gguf").write_bytes(b"GGUF")
+        (gguf_dir / "mmproj-F16.gguf").write_bytes(b"MMPROJ")
+
+        code, out, cfg = self.run_setup([
+            "--family", "ornith122",
+            "--model", "UD-Q3_K_XL",
+            "--context", "65536",
+            "--kv-streaming", "on",
+            "--yes", "--no-start",
+            "--gguf-dir", str(gguf_dir),
+        ])
+        self.assertEqual(code, 0, out)
+        self.assertIsNotNone(cfg)
+        self.assertIn("--kv-resident", cfg["args"])
+        self.assertEqual(cfg["args"][cfg["args"].index("--kv-resident") + 1], "32768")
+        # the flag is used here, so setup does not list it among the ones the engine has no setting for
+        self.assertFalse([line for line in out.splitlines() if "not used with" in line and "--kv-streaming" in line],
+                         out)
+
+    def test_setup_kv_streaming_is_opt_in_at_64k(self):
+        """VecSzn, PR #180: setup must NOT turn KV streaming on by default from 64K; --kv-resident is opt-in."""
+        gguf_dir = self.t / "local_gguf_kv_auto"
+        sub = gguf_dir / "UD-Q3_K_XL"
+        sub.mkdir(parents=True)
+        for i in range(1, 4):
+            (sub / f"Ornith-1.5-122B-UD-Q3_K_XL-0000{i}-of-00003.gguf").write_bytes(b"GGUF")
+        (gguf_dir / "mmproj-F16.gguf").write_bytes(b"MMPROJ")
+
+        code, out, cfg = self.run_setup([
+            "--family", "ornith122",
+            "--model", "UD-Q3_K_XL",
+            "--context", "65536",
+            "--yes", "--no-start",
+            "--gguf-dir", str(gguf_dir),
+        ])
+        self.assertEqual(code, 0, out)
+        self.assertIsNotNone(cfg)
+        self.assertNotIn("--kv-resident", cfg["args"])
 
 
 if __name__ == "__main__":

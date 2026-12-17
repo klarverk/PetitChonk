@@ -1,8 +1,8 @@
 // metal/src/poly/unported.cpp - the entry points of the shared strata-poly host code that have no Metal kernel yet.
 // None of them is on a Mac family's default path: llama.cpp's flash attention (which falls back to attend() and
-// attend_batch() by its own contract), Gemma 4's opt-in int8 attention caches, Clover's block guesses and coreset
-// routing, and the half-sum guard of Flint's MMQ.  A call that would need a kernel says what is missing instead of
-// computing something else.
+// attend_batch() by its own contract), Gemma 4's opt-in int8 attention caches, Qwen35's opt-in q4_0 cache and cache
+// streaming, Clover's block guesses and coreset routing, and the half-sum guard of Flint's MMQ.  A call that would
+// need a kernel says what is missing instead of computing something else.
 #include "fattn.hpp"
 #include "mmq.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -28,11 +28,11 @@ bool fattn_f16(const float*, const uint16_t*, const uint16_t*, int64_t, int, flo
     return false;
 }
 bool fdec_q8(const float*, Kvq8, Kvq8, int64_t, int, const long long*, int, float*, int, int, int, float, float*,
-             size_t, void*) {
+             size_t, void*, bool, float*, const uint16_t*) {
     return false;
 }
 bool fdec_f16(const float*, const uint16_t*, const uint16_t*, int64_t, int, const long long*, int, float*, int, int,
-              int, float, float*, size_t, void*) {
+              int, float, float*, size_t, void*, bool, float*, const uint16_t*) {
     return false;
 }
 
@@ -65,6 +65,8 @@ void coreset_mask(float*, int, int, int, float, void*) { unported("coreset routi
 
 // the guard is Flint's (Flint::Flint() turns it on), and Flint is no Mac family: false keeps it from being asked for
 bool Mmq::half_sums(int) { return false; }
+// down's rows in gemm_iq_i8_quantize's form: only with Mmq::int8(), which is false here
+void swiglu_clamp_i8_rows(const float*, void*, int, int, float, void*, const ExpertScales*) { unported("int8 down rows"); }
 void guard_half_sums(float*, int64_t, int, int, float*, void*) { unported("half-sum guard (Flint)"); }
 void scale_rows(float*, int64_t, int, int, const int32_t*, const float*, bool, void*) {
     unported("half-sum guard (Flint)");

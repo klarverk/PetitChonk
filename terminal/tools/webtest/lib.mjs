@@ -1,4 +1,4 @@
-// Shared bits for the browser tests and the screenshot script of the served web page (serve/web): a headless Chromium,
+// Shared bits for the browser tests of the served web page (serve/web): a headless Chromium,
 // a page against the mock server, small helpers. puppeteer-core is not a dependency of the repo: install it anywhere and
 // point WEBTEST_MODULES at that folder (the one that holds node_modules); CHROME_BIN is the Chrome or Edge to drive.
 import { createRequire } from "node:module";
@@ -24,7 +24,8 @@ export async function openPage(browser, mock, { width = 1280, height = 800, seed
   const page = await context.newPage();
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push("pageerror: " + e.message));
-  page.on("console", (m) => { if (m.type() === "error") page.errors.push("console: " + m.text()); });
+  // (with the address it is about: "Failed to load resource" alone does not say which one)
+  page.on("console", (m) => { if (m.type() === "error") page.errors.push("console: " + m.text() + (m.location().url ? ` (${m.location().url})` : "")); });
   page.on("dialog", async (d) => { page.lastDialog = d.message(); if (dialogs === "accept") await d.accept(); else await d.dismiss(); });
   await page.setViewport({ width, height });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }]);
@@ -38,21 +39,11 @@ export async function openPage(browser, mock, { width = 1280, height = 800, seed
   return page;
 }
 
+// The page's errors less the one every page load logs on a model with no expert profile: the Experts probe's GET api/expert-heat
+// is answered 404 (serve/expert_heat.py), the page reads that as "no Experts tab", and the browser still logs the 404.
+export const pageErrors = (page) => page.errors.filter((e) => !/^console: Failed to load resource: .* 404 .*\/api\/expert-heat\)$/.test(e));
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// the page's own `busy` is a top-level let of app.js: reachable by name from page.evaluate
-export const idle = (page, timeout = 15000) => page.waitForFunction(() => busy === null, { timeout });
-export async function say(page, text) {
-  await page.click("#input");
-  await page.type("#input", text);
-  await page.keyboard.press("Enter");
-}
-export const assistantText = (page, i = -1) => page.evaluate((n) => { const a = messages.filter((m) => m.role === "assistant"); return a.at(n).text; }, i);
-export const shot = async (page, dir, name, opts = {}) => {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, name + ".png");
-  await page.screenshot({ path: file, ...opts });
-  return file;
-};
 
 // tiny test runner: node file.mjs [name-substring]
 export function runner(title) {
@@ -71,7 +62,8 @@ export function runner(title) {
       }
       await ctx.close();
       console.log(failed ? `${title}: ${failed} failed` : `${title}: all passed`);
-      process.exitCode = failed ? 1 : 0;
+      // exit now: a test that failed before stopping a mock server of its own leaves it listening, and node would wait on it
+      process.exit(failed ? 1 : 0);
     },
   };
 }

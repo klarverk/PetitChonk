@@ -98,6 +98,27 @@ class Registry(unittest.TestCase):
         g = registry.find(registry.discover(self.root), "gemma")
         self.assertEqual(g["display_name"], "Gemma 4 26B-A4B UD-Q3_K_M")
 
+    def test_groot_reuses_qwen35_and_respects_mtp_override(self):
+        cfg = install(self.root, "groot-19b-a3b-261023-q4_k_m", "qwen35moe",
+                      "Groot-19B-A3B-261023-Q4_K_M.gguf")
+        gguf(self.root / "Groot-19B-A3B-261023-Q4_K_M.gguf",
+             general__architecture="qwen35moe", general__size_label="19B-A3B",
+             qwen35moe__expert_count=128, qwen35moe__expert_used_count=8,
+             qwen35moe__nextn_predict_layers=1, qwen35moe__context_length=262144)
+        data = json.loads(cfg.read_text())
+        data["display_name"] = "Groot 19B-A3B 261023 Q4_K_M"
+        data["vision"] = {"gpu": False}
+        cfg.write_text(json.dumps(data))
+        entry = registry.describe(cfg)
+        self.assertEqual((entry["backend"], entry["status"], entry["mtp"]), ("qwen35moe", "available", True))
+        self.assertEqual((entry["params_total"], entry["params_active"], entry["quantization"]),
+                         ("19B", "3B", "Q4_K_M"))
+        self.assertTrue(entry["multimodal"])
+        self.assertEqual(entry["display_name"], data["display_name"])
+        data["args"].append("--no-draft")
+        cfg.write_text(json.dumps(data))
+        self.assertFalse(registry.describe(cfg)["mtp"])
+
     def test_what_cannot_run_says_why(self):
         install(self.root, "other", "llama", "other.gguf")
         cfg = install(self.root, "gone", "gemma4", "gone.gguf")
@@ -207,7 +228,7 @@ class Switch(unittest.TestCase):
         """#37: a switch used to keep the first model's settings except sampling, aliases and effort_position."""
         self.fresh_engines()
         self.configure(self.b, drop_oldest=True, truncate_middle=True, preserve_thinking=True, reasoning_effort="low",
-                       reasoning_budget_tokens=512, anthropic_thinking="on_request", tool_call_recovery=True,
+                       reasoning_budget_tokens=512, anthropic_thinking="on_request", tool_call_recovery=False,
                        repeat_stop_tokens=9, reasoning_loop_recovery="stop", min_free_vram_mib=1000,
                        before_load=["true"], aliases=["b2"], sampling={"temperature": 0.3})
         self.svc.switch_model("beta")
@@ -216,14 +237,14 @@ class Switch(unittest.TestCase):
                           s.anthropic_think_unasked, s.tool_call_recovery, s.repeat_stop_tokens,
                           s.reasoning_loop_recovery, s.min_free_vram_mib, s.before_load, s.aliases,
                           s.sampling_defaults),
-                         (True, True, True, "low", 512, False, True, 9, "stop", 1000, ["true"], ["b2"],
+                         (True, True, True, "low", 512, False, False, 9, "stop", 1000, ["true"], ["b2"],
                           {"temperature": 0.3}))
         self.svc.switch_model("alpha")                    # alpha's config sets none of them: each one's default again
         self.assertEqual((s.drop_oldest, s.truncate_middle, s.preserve_thinking, s.config_effort, s.reasoning_budget_tokens,
                           s.anthropic_think_unasked, s.tool_call_recovery, s.repeat_stop_tokens,
                           s.reasoning_loop_recovery, s.min_free_vram_mib, s.before_load, s.aliases,
                           s.sampling_defaults),
-                         (False, False, False, None, 0, True, False, S.REPEAT_STOP_TOKENS, False, 0, None, [], {}))
+                         (False, False, False, None, 0, True, True, S.REPEAT_STOP_TOKENS, False, 0, None, [], {}))
         self.assertEqual(s.reasoning_budget({}), None)
 
     def test_command_line_options_stay_for_every_model(self):
@@ -404,11 +425,13 @@ class OnRequest(unittest.TestCase):
         return code, (body["model"], body["choices"][0]["message"]["content"]) if code == 200 else body
 
     def test_off_everything_is_as_before(self):
-        """Without the key: the same /v1/models bytes as 0.1.44.1-poly.6, any name answered by the loaded model."""
+        """Without the key: /v1/models as 0.1.44.1-poly.6 said it, with the context under the names other APIs use too
+        (the Strata project's 0.2.17), and any name answered by the loaded model."""
+        ctx = {"max_model_len": 4096, "context_length": 4096, "max_context_length": 4096, "meta": {"n_ctx": 4096}}
         loaded = {"object": "list", "data": [
-            {"id": "alpha", "object": "model", "status": {"value": "loaded"}, "meta": {"n_ctx": 4096},
+            {"id": "alpha", "object": "model", "status": {"value": "loaded"}, **ctx,
              "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}, "aliases": ["a1"]},
-            {"id": "a1", "object": "model", "status": {"value": "loaded"}, "meta": {"n_ctx": 4096},
+            {"id": "a1", "object": "model", "status": {"value": "loaded"}, **ctx,
              "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}, "aliases": ["a1"],
              "alias_of": "alpha"}]}
         self.assertEqual(self.call("/v1/models"), (200, loaded))
@@ -592,10 +615,15 @@ class Start(unittest.TestCase):
             real_sleep(s)
         served = []
         real_serve = S.serve
+        self.started = []                   # the run configs start_model() got
 
         def serve_it(svc, host="127.0.0.1", port=0):
             served.append(svc)
             return real_serve(svc, host=host, port=port)
+
+        def start_model(cfg, tok, lazy=False):
+            self.started.append(cfg)
+            return Stopped(tok), None, S.sampling_defaults_from_config(cfg), None, None
         with tempfile.TemporaryDirectory() as d:
             cfg = install(Path(d), "alpha", "qwen35moe", "a.gguf")
             cfg.write_text(json.dumps({**json.loads(cfg.read_text()), **(keys or {})}))
@@ -604,8 +632,7 @@ class Start(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["server.py", "--engine", "strata", "--config", str(cfg), "--port", "0",
                                                  *argv]), \
                     mock.patch.object(S, "load_tokenizer", lambda p: tok), \
-                    mock.patch.object(S, "start_model", lambda cfg, tok, lazy=False:
-                                      (Stopped(tok), None, S.sampling_defaults_from_config(cfg), None, None)), \
+                    mock.patch.object(S, "start_model", start_model), \
                     mock.patch.object(S, "serve", serve_it), \
                     mock.patch.object(S.time, "sleep", sleep), mock.patch.object(S.signal, "signal"), \
                     contextlib.redirect_stdout(out):
@@ -614,7 +641,7 @@ class Start(unittest.TestCase):
 
     def test_main_reaches_ready(self):
         out, _ = self.start()
-        self.assertIn("ready: http://127.0.0.1:0/v1", out)
+        self.assertRegex(out, r"ready: http://127\.0\.0\.1:\d+/v1")      # (--port 0: the port the OS gave)
 
     def test_the_config_settings_are_as_before(self):
         """#37 moved the model's settings into model_settings(): main() sets what it set before (0.1.44.1-poly.6)."""
@@ -655,6 +682,28 @@ class Start(unittest.TestCase):
         self.assertEqual(svc.overrides, {"fit_max_tokens": True, "idle_unload_s": 5.0, "min_free_vram_mib": 77,
                                          "before_load": "echo hi"})
         self.assertEqual(svc.cfg_overrides, {"gpu": 1})
+
+    def test_fit_max_tokens_is_on_unless_turned_off(self):
+        """0.2.17: a max_tokens that does not fit the context is shortened by default.  model_settings() set it off at every
+        start and switch unless the config said true, whatever Service, --fit-max-tokens's help and the Settings view said."""
+        self.assertTrue(S.model_settings({})["fit_max_tokens"])
+        self.assertFalse(S.model_settings({"fit_max_tokens": False})["fit_max_tokens"])
+        self.assertFalse(S.model_settings({"fit_max_tokens": True}, {"fit_max_tokens": False})["fit_max_tokens"])
+        self.assertTrue(S.model_settings({"fit_max_tokens": False}, {"fit_max_tokens": True})["fit_max_tokens"])
+        self.assertTrue(self.start()[1].fit_max_tokens)
+        self.assertFalse(self.start({"fit_max_tokens": False})[1].fit_max_tokens)
+        _, svc = self.start(argv=["--no-fit-max-tokens"])
+        self.assertFalse(svc.fit_max_tokens)
+        self.assertEqual(svc.overrides["fit_max_tokens"], False)          # and a switch to another model keeps it off
+
+    def test_parallel_reaches_the_engine_and_a_switch(self):
+        """--parallel N is in the run config the engine starts from, and kept for a switch.  main() read the file again
+        after setting it, and a server started with --parallel 16 answered one request at a time."""
+        out, svc = self.start(argv=["--parallel", "4"])
+        self.assertEqual(self.started[0].get("parallel"), 4)
+        self.assertEqual(svc.cfg_overrides, {"parallel": 4})
+        args = S.engine_args(self.started[0], announce=False)
+        self.assertEqual(args[args.index("--batch") + 1], "4")
 
     def test_switch_on_request_from_the_config_or_the_command_line(self):
         """#38: off by default; the config's key or --switch-on-request turns it on, and the start says so."""

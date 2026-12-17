@@ -45,7 +45,7 @@ unsigned long long xgetbv0() {
 }
 #endif
 
-// STRATA_FORCE_ISA caps the probes like the pool's own (expert_layout.cpp): avx2 = no AVX-512, avx = AVX only, sse = SSE4.2 only.
+// STRATA_FORCE_ISA caps the probes like the pool's own (expert_layout.cpp): avx2 = no AVX-512 and no AVX-VNNI, avx = AVX only, sse = SSE4.2 only.
 int isa_cap() {
     const char* f = std::getenv("STRATA_FORCE_ISA");
     if (f == nullptr || *f == 0) return 3;
@@ -78,12 +78,14 @@ Caps probe() {
         c.bmi2 = (ebx >> 8) & 1;
         c.avx512 = zmm && ((ebx >> 16) & 1) && ((ebx >> 17) & 1) && ((ebx >> 30) & 1) && ((ebx >> 31) & 1);   // F, DQ, BW, VL
         c.avx512_vnni = c.avx512 && ((ecx >> 11) & 1);
+        c.avx512_vbmi = c.avx512_vnni && ((ecx >> 1) & 1);
         cpuid(7, 1, r);
         c.avx_vnni = c.avx2 && ((r[0] >> 4) & 1);
     }
     const int cap = isa_cap();
-    if (cap < 3) c.avx512 = c.avx512_vnni = false;
-    if (cap < 2) c.avx2 = c.avx_vnni = c.bmi2 = false;
+    if (cap < 3) c.avx512 = c.avx512_vnni = c.avx512_vbmi = c.avx_vnni = false;
+    if (const char* f = std::getenv("STRATA_FORCE_AVX2"); f != nullptr && f[0] == '1') c.avx512_vbmi = false;
+    if (cap < 2) c.avx2 = c.bmi2 = false;
     if (cap < 1) c.avx = false;
 #elif defined(STRATA_QUANT_ARM64)
     c.neon = true;
@@ -113,7 +115,9 @@ const Caps& caps() noexcept {
 
 Isa best_isa() noexcept {
     const Caps& c = caps();
+    if (c.avx512_vbmi) return Isa::Avx512Vbmi;
     if (c.avx512 && c.avx512_vnni) return Isa::Avx512;
+    if (c.avx_vnni) return Isa::AvxVnni;
     if (c.avx2) return Isa::Avx2;
     if (c.avx) return Isa::Avx1;
     if (c.neon && c.dotprod) return Isa::Neon;   // the tier is ggml-cpu's dotprod flavour (the i8mm two-row code is not in it)
@@ -135,7 +139,9 @@ bool isa_ok(Isa i) noexcept {
         case Isa::Neon: return c.neon && c.dotprod;
         case Isa::Avx1: return c.avx;
         case Isa::Avx2: return c.avx2;
+        case Isa::AvxVnni: return c.avx_vnni;
         case Isa::Avx512: return c.avx512 && c.avx512_vnni;
+        case Isa::Avx512Vbmi: return c.avx512_vbmi;
     }
     return false;
 }
@@ -146,7 +152,9 @@ const char* isa_name(Isa i) noexcept {
         case Isa::Neon: return "neon";
         case Isa::Avx1: return "avx";
         case Isa::Avx2: return "avx2";
+        case Isa::AvxVnni: return "avxvnni";
         case Isa::Avx512: return "avx512";
+        case Isa::Avx512Vbmi: return "avx512vbmi";
     }
     return "?";
 }

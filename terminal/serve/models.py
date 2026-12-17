@@ -10,10 +10,14 @@ or correct it: an object of model names, each with any of the keys of an entry.
 Nothing here starts or stops an engine: that is the server's (Service.switch_model).
 """
 from __future__ import annotations
+import sys
+if sys.platform == "win32":
+    # CPython 3.12's WMI helper (_wmi, behind platform.system() / uname()) takes an access violation in a worker thread when WMI refuses the
+    # account (0x80041003) and the caller has already gone (DIAG-WINHOST-0216). Without _wmi, platform uses the registry and the environment.
+    sys.modules["_wmi"] = None
 
 import json
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 # what an architecture is run by, and what the registry calls it
 BACKENDS = {
+    "qwen4exp": "qwen4exp",
     "glm5-next": "glm5-next", "glm5next": "glm5-next",
     "qwen35moe": "qwen35moe",
     "clover_moe": "clover_moe",
@@ -29,6 +34,9 @@ BACKENDS = {
     "lfm2moe": "lfm2moe",
     "flint": "flint",
     "kolibri1": "kolibri1",
+    "laguna": "laguna",
+    "inkling2_loop": "inkling2_loop",
+    "inkling2": "inkling2_loop",   # Unsloth's top-level files: the same engine (inkling2.cpp)
 }
 # a routed expert's tensors: they stay in the file and are held in VRAM as far as it has room
 EXPERT = re.compile(r"\.ffn_(gate|up|down|gate_up)_exps\.weight$")
@@ -108,7 +116,7 @@ def describe(config: Path) -> dict | None:
         return None
     args = [str(a) for a in cfg["args"]]
     cwd = Path(cfg.get("cwd") or ROOT)
-    model = _arg(args, "--model")
+    model = _arg(args, "--model") or _arg(args, "--native")
     path = (cwd / model) if model and not Path(model).is_absolute() else Path(model) if model else None
     exe = Path(cfg["exe"]) if Path(cfg["exe"]).is_absolute() else cwd / cfg["exe"]
     ctx = _arg(args, "--max-context") or _arg(args, "--ctx")

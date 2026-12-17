@@ -32,7 +32,7 @@ def rttime_limit_note() -> str:
         return ""
     return (f"This session has a real-time CPU limit (RLIMIT_RTTIME hard limit {hard}; the desktop's audio system sets "
             "it to 0 when rtkit is not installed). Linux can then end a program with signal 9 for no visible reason. "
-            "Install rtkit, or start Strata outside the desktop session's limits, for example: "
+            "Install rtkit, or start PolyStrata outside the desktop session's limits, for example: "
             "systemd-run --user --collect -p LimitRTTIME=infinity -- strata serve ...")
 
 
@@ -45,7 +45,7 @@ def listen_problem(host: str, port: int, e: OSError) -> str:
     import errno
     code = getattr(e, "winerror", None) or e.errno
     if code in (errno.EADDRINUSE, 10048):
-        return (f"port {port} is already in use - is Strata (or another server) already running? "
+        return (f"port {port} is already in use - is PolyStrata (or another server) already running? "
                 f"Close it, or start this one with a different --port")
     what = e.strerror or str(e)
     if code in (10013, errno.EACCES):
@@ -125,10 +125,27 @@ REASONING_WRAP_UP = "\n\nI have thought about this long enough; time to give my 
 # whole reasoning again from the checkpoint before it.  The server's own key in `sampling`, never a client's.
 HOLD_KEY = "_strata_hold"
 
+# Static system/tools prefix boundary (`GEN` / `BGEN` `prefix_at=POS`) for engines that advertise `prefix_at=1`
+# and `shared_prefix_mib > 0` in INFO.  The server's own key in `sampling`, never a client's.
+PREFIX_AT_KEY = "_strata_prefix_at"
 
-# #728: opt-in handling of reasoning that repeats whole passages (which the single-token guard above cannot see).
-# "reasoning_loop_recovery": "stop" ends the reply there; "recover" (or true) goes on from the same output with the
-# low-effort instruction in place of the xhigh one.  Both off by default.
+# Extra explicit KV cache breakpoint positions (`GEN` / `BGEN` `extra_marks=p1,p2,...`) for engines that advertise
+# `radix_prefix=1` in INFO.  The server's own key in `sampling`, never a client's.
+EXTRA_MARKS_KEY = "_strata_extra_marks"
+
+# Constrained decoding (grammar-guided JSON output and token-triggered tool-call grammar) keys for engines
+# that advertise `grammar=1` / `grammar_tool=1` in INFO. Server-internal keys in `sampling`, never accepted from a client.
+GRAMMAR_KEY = "_strata_grammar"
+GRAMMAR_TRIG_KEY = "_strata_gtrig"
+GRAMMAR_BAN_KEY = "_strata_gban"
+GRAMMAR_SPEC_KEY = "_strata_grammar_spec"
+GRAMMAR_TOOL_KEY = "_strata_gtool"
+GRAMMAR_REPLAY_KEY = "_strata_greplay"
+
+
+# #728: opt-in handling of reasoning that loops (which the single-token guard above cannot see).
+# "stop" ends the reply; "recover" (or true) swaps the xhigh instruction for low and keeps going.
+# "wrap" also detects repeated short lines and closes the thinking without changing sampling. Default: false.
 HIGH_EFFORT = EFFORT_TEXT["xhigh"]
 
 
@@ -138,7 +155,13 @@ LOW_EFFORT = EFFORT_TEXT["low"]
 LOOP_CHECK_EVERY = 512           # output tokens between two looks at the reasoning (at a clean parser boundary)
 
 
+LOOP_WRAP_CHECK_EVERY = 128      # faster cadence in opt-in "wrap" mode so short hesitation loops wrap early
+
+
 LOOP_COVERAGE = 0.25             # the share of the last 2,000 words inside 12-word passages seen three times
+
+
+LOOP_HESITATION_THRESHOLD = 0.65  # hesitation score threshold for short-line action-stub loops in <think>
 
 
 LOOP_HISTORY_WORDS = 30000       # how far back the passages are counted (bounds the cost of a look)
@@ -148,6 +171,233 @@ LOOP_TAIL_CHARS = 2048           # chars at the end of the reasoning also checke
 
 
 LOOP_TAIL_PERIOD = 64            # a period at most this long in that tail reads as a fully repeated window
+
+
+DEGENERATE_ORPHAN_TAG_LIMIT = 8     # consecutive orphan/malformed structural tags in answering/tool-call phase
+DEGENERATE_LOOP_WINDOW = 128        # minimum repeating token span for short periods (p <= 42)
+DEGENERATE_LOOP_MAX_PERIOD = 128    # max repeating period (covers 68..78-tok 3-bit prose+tag loops)
+DEGENERATE_LOOP_MIN_CYCLES = 3      # require >= 3 exact verbatim cycles (span = max(128, 3 * p) <= 384)
+DEGENERATE_NESTED_TAG_LIMIT = 4     # nested </reasoning> + <tool_call> pairs inside an open call after malformed markup
+_DEGENERATE_LOOP_KEEP = DEGENERATE_LOOP_MAX_PERIOD * DEGENERATE_LOOP_MIN_CYCLES
+
+_ORPHAN_STRUCT_TAG_RE = re.compile(
+    r"</?(?:think|reasoning|thought|tool_call)>|</(?:function|parameter|invoke)>|<tool_call>[ \t]*[^\s<>]{1,40}>",
+    re.IGNORECASE,
+)
+_MALFORMED_TOOL_OPEN_RE = re.compile(
+    r"<tool_call>[ \t]*(?!<function=|</?invoke\b|<parameter=|\{)[^\s<>]{1,40}>",
+    re.IGNORECASE,
+)
+_LOOP_STRUCT_TAG_RE = re.compile(
+    r"</?(?:think|reasoning|thought|tool_call|function|parameter|invoke)\b|<function=|<parameter=",
+    re.IGNORECASE,
+)
+_NESTED_THINK_CLOSE_RE = re.compile(r"</(?:think|reasoning|thought)>", re.IGNORECASE)
+_NESTED_TOOL_OPEN_RE = re.compile(r"<tool_call>", re.IGNORECASE)
+_TRIVIAL_LOOP_UNIT_RE = re.compile(r"[\s{}\[\](),:;|_\-=*#`\"'.+/\\<>]+")
+
+
+def trailing_orphan_structural_tags(text: str, limit: int = DEGENERATE_ORPHAN_TAG_LIMIT) -> int:
+    """Count consecutive trailing orphan/malformed LLM structural tags separated only by whitespace.
+    Linear O(len(tail)) backwards scan with zero backtracking."""
+    s = text[-512:].rstrip()
+    pos = len(s)
+    count = 0
+    while pos > 0 and s[pos - 1] == ">":
+        lt = s.rfind("<", 0, pos)
+        if lt < 0:
+            break
+        if not _ORPHAN_STRUCT_TAG_RE.fullmatch(s[lt:pos]):
+            break
+        count += 1
+        if count >= limit:
+            return count
+        pos = lt
+        while pos > 0 and s[pos - 1].isspace():
+            pos -= 1
+    return count
+
+
+class DegenerateLoopGuard:
+    """Conservative circuit breaker for 3-bit malformed tool-call / orphan structural-tag loops during
+    answering (`content`) and tool-call (`call`/`json`/`invoke`) phases.
+
+    Triggers only on:
+      (a) >= 8 consecutive orphan/malformed structural tags (</think>, </reasoning>, <tool_call>,
+          </tool_call>, <tool_call>bash>, </function>, </parameter>, </invoke>),
+      (b) exact verbatim repeating token n-gram (period 1..128, span = max(128, 3 * period)) whose
+          repeating unit carries an LLM structural/tool tag (including across the cycle boundary),
+          or repeats non-trivial content after malformed `<tool_call>` markup, or
+      (c) after malformed `<tool_call>` markup, >= 4 `</reasoning>`/`</think>` closers AND >= 4 nested
+          `<tool_call>` tags inside the same unclosed tool call (catches non-verbatim alternating loops).
+
+    Designed for zero false positives on valid code, nested braces, indentation, JSON arrays,
+    markdown tables (including valid `write` tool calls with repetitive JSON/markdown rows),
+    repeated test assertions, HTML/JSX tags, and Chinese/English prose."""
+
+    def __init__(self, tok):
+        self._tok = tok
+        self._ids: list[int] = []
+        self._text: str = ""
+        self.has_malformed_tool: bool = False
+        self._in_call: bool = False
+        self._call_tail: str = ""
+        self._nested_think_closers: int = 0
+        self._nested_tool_opens: int = 0
+
+    def fast_path_ok(self) -> bool:
+        """True when plain-text tokens without '<', '>', or '[' cannot trigger loop termination."""
+        return (
+            not self.has_malformed_tool
+            and not self._in_call
+            and "<" not in self._text
+            and "[|" not in self._text
+        )
+
+    def record_plain_batch(self, token_ids, text: str) -> None:
+        """Mirror per-token _ids and _text tracking for a plain content burst."""
+        self._ids.extend(token_ids)
+        if len(self._ids) > _DEGENERATE_LOOP_KEEP * 2:
+            del self._ids[:-_DEGENERATE_LOOP_KEEP]
+        if text:
+            self._text = (self._text + text)[-1024:]
+
+    def reset(self) -> None:
+        self._ids.clear()
+        self._text = ""
+        self.has_malformed_tool = False
+        self._in_call = False
+        self._call_tail = ""
+        self._nested_think_closers = 0
+        self._nested_tool_opens = 0
+
+    def feed(self, token_id: int, piece: str, *, state: str, malformed_tool: bool = False) -> str | None:
+        if state not in ("content", "call", "json", "invoke"):
+            return None
+        self._ids.append(token_id)
+        if len(self._ids) > _DEGENERATE_LOOP_KEEP * 2:
+            del self._ids[:-_DEGENERATE_LOOP_KEEP]
+        if piece:
+            self._text = (self._text + piece)[-1024:]
+        if malformed_tool:
+            self.has_malformed_tool = True
+        elif ">" in piece and "<tool_call>" in self._text[-96:].lower():
+            if _MALFORMED_TOOL_OPEN_RE.search(self._text[-96:]):
+                self.has_malformed_tool = True
+
+        # Track nested structural-tag storms inside an unclosed tool call after malformed markup
+        if state in ("call", "json", "invoke"):
+            if not self._in_call:
+                self._in_call = True
+                self._call_tail = ""
+                self._nested_think_closers = 0
+                self._nested_tool_opens = 0
+            elif piece:
+                prev_tail = self._call_tail
+                combined = prev_tail + piece
+                if self.has_malformed_tool and ">" in piece:
+                    cut = len(prev_tail)
+                    for m in _NESTED_THINK_CLOSE_RE.finditer(combined):
+                        if m.end() > cut:
+                            self._nested_think_closers += 1
+                    for m in _NESTED_TOOL_OPEN_RE.finditer(combined):
+                        if m.end() > cut:
+                            self._nested_tool_opens += 1
+                    if (self._nested_think_closers >= DEGENERATE_NESTED_TAG_LIMIT
+                            and self._nested_tool_opens >= DEGENERATE_NESTED_TAG_LIMIT):
+                        return (f"nested_malformed_tool_loop("
+                                f"thinks={self._nested_think_closers},calls={self._nested_tool_opens})")
+                self._call_tail = combined[-32:]
+        elif self._in_call:
+            self._in_call = False
+            self._call_tail = ""
+            self._nested_think_closers = 0
+            self._nested_tool_opens = 0
+
+        # (a) Consecutive orphan / malformed structural tags (only check when a tag closes)
+        if ">" in piece:
+            tag_run = trailing_orphan_structural_tags(self._text, DEGENERATE_ORPHAN_TAG_LIMIT)
+            if tag_run >= DEGENERATE_ORPHAN_TAG_LIMIT:
+                return f"orphan_structural_tags({tag_run})"
+
+        # (b) Exact repeating token n-gram loop (period 1..128, span = max(128, 3 * period))
+        n_ids = len(self._ids)
+        if n_ids >= DEGENERATE_LOOP_WINDOW:
+            ids = self._ids
+            last_tok = ids[-1]
+            max_p = min(DEGENERATE_LOOP_MAX_PERIOD, n_ids // DEGENERATE_LOOP_MIN_CYCLES)
+            for p in range(1, max_p + 1):
+                if ids[-1 - p] != last_tok or ids[-1 - 2 * p] != last_tok:
+                    continue
+                span = p * DEGENERATE_LOOP_MIN_CYCLES
+                if span < DEGENERATE_LOOP_WINDOW:
+                    span = DEGENERATE_LOOP_WINDOW
+                if n_ids < span:
+                    continue
+                start = n_ids - span
+                if ids[start + p:] == ids[start:n_ids - p]:
+                    unit = self._tok.decode(ids[-p:])
+                    if _LOOP_STRUCT_TAG_RE.search(unit + unit):
+                        return f"repeating_tag_loop(period={p},tokens={span})"
+                    if self.has_malformed_tool and unit.strip() and not _TRIVIAL_LOOP_UNIT_RE.fullmatch(unit):
+                        return f"repeating_tool_loop(period={p},tokens={span})"
+                    break
+        return None
+
+
+_HESITATION_FENCE_RE = re.compile(r"`{3,}|~{3,}")
+_HESITATION_NON_PROSE_RE = re.compile(
+    r'[{}\[\]=<>|;:/\\`()"#$]|^[-*+•](?:\s|$)|^\d+[.)]|^(?:true|false|null|none),?$', re.IGNORECASE
+)
+_HESITATION_WORD_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
+
+
+def reasoning_hesitation_score(text: str) -> float:
+    """Score short prose loops like repeated 'Wait.' or 'Let me check.' in the last 16 non-empty lines.
+
+    At least 15 lines in that window must be short prose. Earlier lines only establish whether a code fence is open.
+    The score is between 0 and 1; compare it with LOOP_HESITATION_THRESHOLD.
+    """
+    window_lines = 16
+    recent: collections.deque[str | None] = collections.deque(maxlen=window_lines)
+    fence = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if fence:
+            recent.append(None)
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = ""
+        elif marker := _HESITATION_FENCE_RE.match(stripped):
+            fence = marker[0]
+            recent.append(None)
+        else:
+            recent.append(line)
+    if len(recent) < window_lines:
+        return 0.0
+
+    prose = []
+    for line in recent:
+        if line is None or line.expandtabs(4).startswith("    "):
+            continue
+        line = " ".join(line.split())
+        if len(line) > 56 or _HESITATION_NON_PROSE_RE.search(line) or not any(c.isalpha() for c in line):
+            continue
+        words = tuple(_HESITATION_WORD_RE.findall(line.casefold().replace("’", "'")))
+        if 1 <= len(words) <= 9:
+            prose.append(words)
+    if len(prose) < window_lines - 1:
+        return 0.0
+    counts = collections.Counter(prose)
+    repeated_line_fraction = sum(count for count in counts.values() if count >= 2) / len(prose)
+    words = [word for line in prose for word in line]
+    distinct_word_fraction = len(set(words)) / len(words)
+    if repeated_line_fraction >= 0.75 and distinct_word_fraction <= 0.42:
+        return repeated_line_fraction
+    if repeated_line_fraction >= 0.50 and distinct_word_fraction <= 0.35:
+        return round(1.0 - distinct_word_fraction, 3)
+    return 0.0
 
 
 def reasoning_repeat_coverage(text):
@@ -271,7 +521,8 @@ PAR_COUNTERS = os.environ.get("STRATA_PAR_COUNTERS") == "1"   # research counter
 # STRATA_COALESCE_PREFILL=N (research, PAR-H; needs the engine's BCO / BCOK lines): a request that takes the control lines
 # for its admission also sends the prompts of up to N-1 requests still waiting for them (BCO <slot> <ids>, into free slots
 # it reserves for them); the engine reads all the prompts in ONE layer-major pass, so the experts a layer streams are
-# read once for all of them, and each waiting request then finds its prompt in its slot.  0 / unset: off.
+# read once for all of them, and each waiting request then finds its prompt in its slot.  0: off.  Unset: on for an
+# engine whose INFO says co_read=1 (strata-poly with --batch), up to its batch slots (_co_n() in server.py).
 COALESCE_PREFILL = max(0, int(os.environ.get("STRATA_COALESCE_PREFILL") or 0))
 
 
@@ -297,6 +548,15 @@ STALL_CPU_EPS_S = 0.5       # CPU seconds the engine may use in the whole stall 
 STALL_IO_EPS_B = 1 << 20    # bytes read or written in that window
 
 
-def engine_frozen(base: tuple[float, int], now: tuple[float, int]) -> bool:
-    """#1317: True when two (cpu seconds, io bytes) samples of the engine show no work between them."""
-    return (now[0] - base[0]) <= STALL_CPU_EPS_S and (now[1] - base[1]) <= STALL_IO_EPS_B
+STALL_FAULTS_EPS = 256      # hard (major) page faults / page-ins only (soft faults never exempt a stalled engine)
+
+
+def engine_frozen(base: tuple[float, ...], now: tuple[float, ...]) -> bool:
+    """#1317: True when two activity samples (cpu_s, io_bytes[, hard_faults]) show no work between them."""
+    if not base or not now or len(base) < 2 or len(now) < 2:
+        return False
+    if (now[0] - base[0]) > STALL_CPU_EPS_S or (now[1] - base[1]) > STALL_IO_EPS_B:
+        return False
+    if len(base) >= 3 and len(now) >= 3 and (now[2] - base[2]) > STALL_FAULTS_EPS:
+        return False
+    return True

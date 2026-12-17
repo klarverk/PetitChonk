@@ -1,4 +1,4 @@
-"""serve/lifeline.py: a process Strata starts ends when the process that started it ends, however that ends.
+"""serve/lifeline.py: a process PolyStrata starts ends when the process that started it ends, however that ends.
 
     python -m unittest serve.test_lifeline
 
@@ -159,9 +159,9 @@ class Lifeline(unittest.TestCase):
         self.assertTrue(self.wait_gone(info["child"]), "end_children at exit must stop what is still running")
 
     def test_the_child_is_recorded_while_it_runs_and_forgotten_after(self):
-        from strata_control import procs
+        from strata_control import paths, procs
         proc, info = self.launch("sleep")
-        base = Path(self.temp.name) / "Strata" / "procs" if not POSIX else Path(self.temp.name) / "strata" / "procs"
+        base = Path(self.temp.name) / (paths.XDG_NAME if POSIX else paths.APP_NAME) / "procs"
         record = base / f"{info['child']}.json"
         deadline = time.monotonic() + 5
         while not record.exists() and time.monotonic() < deadline:
@@ -183,6 +183,33 @@ STUBBORN = (
     "print('READY 4096 stop', flush=True)\n"
     "time.sleep(600)\n"          # never reads QUIT, never answers STOP, ignores SIGTERM
 )
+
+
+class ClosedLog(unittest.TestCase):
+    """#154: a log whose descriptor was closed under its file object (v0.2.19-poly.1's vision_log_tail) made the CPU
+    picture reader's Popen raise OSError on Windows and ended the server.  The child starts, its output goes nowhere."""
+
+    def test_a_child_starts_when_its_log_is_closed(self):
+        from serve import lifeline
+        from unittest import mock
+        fd = os.open(os.devnull, os.O_WRONLY)
+        os.close(fd)                                    # the number names no open file now, as the log's did
+
+        class Log:
+            def fileno(self):
+                return fd
+        with mock.patch.object(lifeline.procs, "write_record", return_value=None):   # no record in the user's state dir
+            child = lifeline.popen([sys.executable, "-c", "print('read')"], "vision", stdout=subprocess.PIPE,
+                                   stderr=Log(), text=True)
+            out, _ = child.communicate(timeout=60)
+        self.assertEqual((child.returncode, out.strip()), (0, "read"))
+
+    def test_an_open_log_is_passed_as_it_is(self):
+        from serve import lifeline
+        with tempfile.TemporaryFile("w") as f:
+            self.assertIs(lifeline._open_or_devnull(f, "engine"), f)
+        for given in (None, subprocess.PIPE, subprocess.STDOUT, subprocess.DEVNULL):
+            self.assertIs(lifeline._open_or_devnull(given, "engine"), given)
 
 
 class HardFallback(unittest.TestCase):

@@ -1,6 +1,6 @@
-"""ModelScope as a download source (--source / STRATA_SOURCE): which source is used, the URL mapping, and that a file
-from ModelScope is checked against the SHA-256 ModelScope publishes (a wrong one is deleted).  No network: a local
-HTTP server plays ModelScope.
+"""ModelScope as a download source (--source / STRATA_SOURCE): which source is used, the URL mapping, pinned files
+failing fast against REPO_PINS before download when ModelScope master drifts, and unpinned files checked against the
+SHA-256 ModelScope publishes (a wrong one is deleted).  No network: a local HTTP server plays ModelScope.
 
     python -m unittest tools.test_setup_modelscope
 """
@@ -29,6 +29,14 @@ HF_URL = setup.hf(REPO) + PATH
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def do_HEAD(self):
+        self.server.requests.append(("HEAD", self.path))
+        super().do_HEAD()
+
+    def do_GET(self):
+        self.server.requests.append(("GET", self.path))
+        super().do_GET()
 
 
 class Base(unittest.TestCase):
@@ -93,6 +101,7 @@ class Download(Base):
         f.write_bytes(self.data)
         self.server = http.server.ThreadingHTTPServer(
             ("127.0.0.1", 0), lambda *a, **k: Quiet(*a, directory=str(self.www), **k))
+        self.server.requests = []
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -142,9 +151,46 @@ class Download(Base):
             setup.download(HF_URL, self.dst)
         self.assertIn("sha256 " + sha, self.dst.with_name(self.dst.name + ".done").read_text())
 
+    def test_pinned_mismatch_on_modelscope_fails_fast_before_download(self):
+        """When ModelScope master serves the same byte size as REPO_PINS but a different SHA-256, stop before downloading."""
+        sha = hashlib.sha256(self.data).hexdigest()
+        expected = "1" * 64
+        self.api(sha)
+        self.server.requests.clear()
+        pins = {**setup.REPO_PINS, REPO: {**setup.REPO_PINS[REPO], Path(PATH).name: (len(self.data), expected)}}
+        lines = []
+        with mock.patch.object(setup, "REPO_PINS", pins), \
+                mock.patch.object(setup, "say", lambda *a, **k: lines.append(" ".join(str(x) for x in a))), \
+                self.assertRaises(SystemExit) as cm:
+            setup.download(HF_URL, self.dst)
+        self.assertEqual(cm.exception.code, 1)
+        file_gets = [p for m, p in self.server.requests if m == "GET" and p.startswith("/models/")]
+        self.assertEqual(file_gets, [], f"expected 0 download GETs before precheck failure, got {self.server.requests}")
+        self.assertFalse(self.dst.exists())
+        self.assertFalse(self.dst.with_name(self.dst.name + ".part").exists())
+        self.assertFalse(self.dst.with_name(self.dst.name + ".bad").exists())
+        self.assertFalse(self.dst.with_name(self.dst.name + ".done").exists())
+        out = "\n".join(lines)
+        self.assertIn("ModelScope master", out)
+        self.assertIn(sha, out)
+        self.assertIn(expected, out)
+        self.assertIn("UPDATE.bat", out)
+        self.assertIn("git pull", out)
+        self.assertIn("--source huggingface", out)
+        self.assertIn("--gguf-dir", out)
+
+    def test_pinned_match_on_modelscope_is_case_insensitive(self):
+        sha = hashlib.sha256(self.data).hexdigest()
+        self.api(sha.upper())
+        pins = {**setup.REPO_PINS, REPO: {**setup.REPO_PINS[REPO], Path(PATH).name: (len(self.data), sha.lower())}}
+        with mock.patch.object(setup, "REPO_PINS", pins):
+            setup.download(HF_URL, self.dst)
+        self.assertEqual(self.dst.read_bytes(), self.data)
+        self.assertIn("sha256 " + sha, self.dst.with_name(self.dst.name + ".done").read_text())
+
     def test_falls_back_when_modelscope_is_silent(self):
         calls = []
-        with mock.patch.object(setup, "reachable", return_value=False), \
+        with mock.patch.object(setup, "ms_answers", return_value=False), \
                 mock.patch.object(setup.netpolicy, "urlopen",
                                   side_effect=lambda req, timeout=0: calls.append(req.full_url) or (_ for _ in ()).throw(
                                       OSError("offline"))), \
