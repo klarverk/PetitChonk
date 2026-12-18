@@ -48,7 +48,8 @@ class StepSix(unittest.TestCase):
 
     def test_step_six_names_petit_chonk(self):
         src = (ROOT / "setup.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count('step(6, "preparing the model for Petit Chonk")'), 3)
+        # upstream v0.2.20-poly.16's setup has six step-6 sites (1.1.0's had three)
+        self.assertEqual(src.count('step(6, "preparing the model for Petit Chonk")'), 6)
         self.assertNotIn("preparing the model for PolyStrata", src)
 
     def test_the_web_app_names_the_window_petit_chonk(self):

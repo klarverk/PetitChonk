@@ -15,6 +15,20 @@ that the version numbers describe is:
 
 ## [Unreleased]
 
+Upstream base moved to PolyStrata `v0.2.20-poly.16`,
+[`bb3381bda362cfac82dd15ae5ff791f95672f9ce`](https://github.com/simplexai-labs/PolyStrata/commit/bb3381bda362cfac82dd15ae5ff791f95672f9ce),
+merged in two steps: first upstream's `d0f2640d0`, where the engine's files moved, then the tag.
+
+### Changed
+
+- The repository has upstream's layout: the engine is in `engine/`, setup and the server in `terminal/`. ggml and
+  llama.cpp's `gguf-py` are kept in `engine/third_party/`, so setup downloads no llama.cpp source.
+- `SETUP.bat` no longer exists: `START-HERE.bat --family mistral4` sets up Mistral Small 4, and
+  `START-HERE.bat` alone starts the installed model, or on a first run shows the menu.
+- The Mistral Small 4 tools moved to `terminal/tools/mistral4/`, and their tests to `terminal/tools/`.
+- `strata-poly` reads prompts with upstream's own kernels; 1.1.0 used llama.cpp's. The accuracy check against
+  llama.cpp is to be run again on them before a release.
+
 ## [1.1.0] - 2026-11-23
 
 Upstream base unchanged: PolyStrata `v0.1.45-poly.10`,

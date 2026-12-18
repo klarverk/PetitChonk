@@ -45,7 +45,7 @@ machine they ran on. [SOURCES.md](SOURCES.md) lists each file's original with bo
   - `ballast.py` locks a given amount of RAM until told to release it. It is the less-RAM emulation, and needs no
     administrator rights.
 - **`cache_bias/`: the cache-bias measurements** of 22 November 2026 (docs/MISTRAL4.md,
-  [The cache bias](../../docs/MISTRAL4.md#the-cache-bias)). They need an engine that takes `--cache-bias` for
+  [The cache bias](../../../docs/MISTRAL4.md#the-cache-bias)). They need an engine that takes `--cache-bias` for
   Mistral Small 4, as 1.1.0's does.
   - `qd_smoke.py` is the four-file test. Per file, it runs:
     - the speed runs: the 8,192-token prompt, then 257 tokens written, at λ 0, 0.25 and 0.5;

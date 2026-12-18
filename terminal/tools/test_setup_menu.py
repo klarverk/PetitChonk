@@ -24,7 +24,7 @@ class FamilyOrder(unittest.TestCase):
         fams = setup.menu_families(False) + list(setup.OWN_PATH_FAMILIES)
         self.assertEqual(fams, ["qwen", "swift", "coder", "unsloth", "gyro", "nvfp4", "glm", "deepseek", "lfm25", "inkling",
                                 "flint", "kolibri", "groot", "qwen36", "clover", "ornith", "gemma4", "tiel", "minicpmv",
-                                "ornith122", "qwen36-strata"])
+                                "ornith122", "mistral4", "qwen36-strata"])
 
     def test_the_default_stays_the_first_family(self):
         self.assertEqual(setup.menu_families(False)[0], "qwen")

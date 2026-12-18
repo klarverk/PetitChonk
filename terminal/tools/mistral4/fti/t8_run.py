@@ -44,7 +44,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 MODEL = str(ROOT / (r"models\unsloth-Mistral-Small-4-119B-2603-GGUF@bd93c721\UD-Q4_K_M"
                      r"\Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf"))
 SEQ = ROOT / "fti" / "sequences" / "sequences.json"

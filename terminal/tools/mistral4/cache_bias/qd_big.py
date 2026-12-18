@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 EXE = Path(os.environ.get("PETITCHONK_BINARY") or ROOT / r"steer\build-steer\strata-poly.exe")   # an engine that takes --cache-bias for mistral4
 MODEL = ROOT / (r"models\unsloth-Mistral-Small-4-119B-2603-GGUF@bd93c721\UD-Q3_K_XL"
                 r"\Mistral-Small-4-119B-2603-UD-Q3_K_XL-00001-of-00003.gguf")

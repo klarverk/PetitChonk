@@ -85,6 +85,11 @@ def _split_inline_think(messages: list[dict]) -> list[dict]:
     return out if out is not None else messages
 
 
+# Mistral Small 4's pre-tokenizers (tools/strata_tokenizer.py ARCH_PRE["mistral4"]): a pack with one of them is a
+# mistral4 model, the only one that uses them here
+MISTRAL_PRE = ("tekken", "pixtral")
+
+
 class ChatTemplate:
     """The model's chat template, rendered with the same Jinja settings as transformers' apply_chat_template.
 
@@ -2619,7 +2624,8 @@ class OutputParser:
         # Mistral Small 4 opens its reasoning itself with [THINK] and ends it with [/THINK]; its tool calls are not
         # read here (Petit Chonk P3: out of scope), so a call arrives as text
         self.think_open, self.think_end = ("<|channel>thought\n", "<channel|>") if call_format == "gemma" \
-            else ("<think>", THINK_END) if call_format == "glm" else ("", THINK_END)
+            else ("<think>", THINK_END) if call_format == "glm" \
+            else ("[THINK]", "[/THINK]") if call_format == "mistral" else ("", THINK_END)
         # #537 tells a quoted </think> by the line break the end has after it.  GLM's, Gemma's and Qwen4's compact
         # answers follow their end tag at once ('say "Paris."</think>Paris', '"yes"</think>"yes"'), so there every
         # end tag ends the reasoning (Qwen4 also emits </think> as a control token).
@@ -3483,9 +3489,10 @@ class OutputParser:
             self._track(text)
 
     def feed(self, delta: str) -> list[Event]:
+        # Petit Chonk: Mistral's markers start with "[", so for it a delta holding "[" is read in full too
         if not self._held and not self.buf and delta and (
             "<" not in delta or (self.plain_content and self.state == "content" and not self.opening)
-        ):
+        ) and not (self.call_format == "mistral" and "[" in delta):
             st = self.state
             if st == "reasoning" and not self.pending:
                 self._think_lead = False

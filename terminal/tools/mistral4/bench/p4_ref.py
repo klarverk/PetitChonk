@@ -19,7 +19,7 @@ import os
 import subprocess
 from pathlib import Path
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 TOOL = Path(__file__).resolve().parent / "ref_logprobs.exe"
 CUDA = os.environ.get("PETITCHONK_CUDA", r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.0")   # 13.0: never 13.2.x on RTX 50
 REF_BIN = ROOT / r"ref\llama.cpp-c7518dbe\build\bin"

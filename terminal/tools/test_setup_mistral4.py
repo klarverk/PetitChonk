@@ -93,7 +93,7 @@ class Platforms(unittest.TestCase):
         self.assertIn("NVIDIA cards (CUDA) only", out.getvalue())
 
     def test_not_offered_on_a_mac(self):
-        sys.path.insert(0, str(ROOT / "metal"))
+        sys.path.insert(0, str(ROOT.parent / "engine" / "metal"))
         import setup_mac  # noqa: E402
         self.assertNotIn("mistral4", setup_mac.MAC_POLY_FAMILIES)
         self.assertIn("lfm25", setup_mac.MAC_POLY_FAMILIES)

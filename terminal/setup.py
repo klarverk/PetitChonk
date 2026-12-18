@@ -154,6 +154,7 @@ HF_REVISIONS = {
     "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF": "5ad37d0645bfce69cab202c1077fad1243e25bed",            # 2026-12-08 (2026-12-07 MTP update; GSQ-RCO IQ2_S / Q2_K_XL / IQ3_XXS / IQ3_S)
     "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF": "e7d39139c8de44ba535ae9b10c56bfa34870f160",  # 2026-12-11 (GSQ-RCO IQ2_S / Q2_K_XL / IQ3_XXS / IQ3_S)
     "RadixArk/Qwen4-35B-A3B-Dflash2": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+    "unsloth/Mistral-Small-4-119B-2603-GGUF": "bd93c721735aa32c035c0f19e738cb3371fd56ff",                # 2026-11-16
 }
 
 
@@ -1341,7 +1342,7 @@ FAMILIES = {
                              (32785752352, "43bdc1b0cb764b5531d320816fb6004245256a414bfd55f1fdb69e3db42eaa57"),
                              "mmproj-F16.gguf":
                              (908724544, "39db176176a904b101f5173a4f03e785990f9279f94ab373c4fd629ae7011817")}},
-    # Mistral Small 4 (GGUF architecture mistral4, Petit Chonk's backend in src/poly/mistral4.cpp), text only, from
+    # Mistral Small 4 (GGUF architecture mistral4, Petit Chonk's backend in engine/src/poly/mistral4.cpp), text only, from
     # Unsloth's split GGUF.  Its parity with llama.cpp was verified on an RTX 5080 (16 GB) beside 128 GB of RAM, one
     # token a step and up to a 16K context, so its run config is that: "engine_args" are options every config of the
     # family gets (no guesses ahead), "context" the one recommended, and the menu marks the ones past
@@ -1357,7 +1358,7 @@ FAMILIES = {
                  "file": "Mistral-Small-4-119B-2603-{q}-0000{i}-of-00003.gguf", "shards": 3, "tag": "mistral4-",
                  "name": "mistral-small-4-119b-2603", "engine": "poly", "vision": False, "windows": True,
                  "ran_on_gb": 16, "row_bytes": 23040, "engine_args": ["--lookup", "0", "--window", "1"],
-                 "context": 16384, "verified_context": 16384, "cuda_only": True,
+                 "context": 16384, "verified_context": 16384, "nvidia_only": True,
                  "cache_bias": {"0.25": "faster writing; no quality loss seen in a short test",
                                 "0.5": "faster still; a small quality loss seen in a short test"},
                  "models": {"UD-Q4_K_M": {"about": "4-bit experts (Unsloth Dynamic), 5- and 6-bit in some layers",
@@ -1698,7 +1699,7 @@ POLY_EXE = "strata-poly.exe" if WIN else "strata-poly"
 # another folder, a local one too.  Petit Chonk publishes its own (its engine has the Mistral Small 4 backend, so
 # upstream's assets never match its source); a checkout with no matching asset compiles, as before.
 POLY_PREBUILT_URL = os.environ.get("STRATA_POLY_PREBUILT_URL",
-                                   "https://github.com/simplexai-labs/PolyStrata/releases/latest/download/")
+                                   "https://github.com/klarverk/PetitChonk/releases/latest/download/")
 # Linux (#181): the tarball the release makes on Linux (strata-poly and strata-vision with CUDA 13.0 for the same cards;
 # glibc 2.34 and GCC 12's libstdc++ or newer), its <src> the source_hash() a Linux checkout computes
 POLY_ASSET = "strata-poly-windows-x64-{src}.zip" if WIN else "strata-poly-linux-x64-cuda13-{src}.tar.gz"
@@ -4744,7 +4745,8 @@ def sha256_matches(s: Path, size: int, sha: str) -> bool:
 # code by; the families not listed are qwen35moe
 POLY_GGUF_ARCHS = {"glm": ("glm5-next", "glm5next"), "deepseek": ("deepseek4",), "lfm25": ("lfm2moe",),
                    "gemma4": ("gemma4",), "flint": ("flint",), "kolibri": ("kolibri1",), "clover": ("clover_moe",),
-                   "inkling": ("inkling2_loop", "inkling2")}
+                   "inkling": ("inkling2_loop", "inkling2"),
+                   "mistral4": ("mistral4",)}
 
 
 def gguf_arch(s: Path) -> str:
@@ -5725,8 +5727,8 @@ def unsloth_default_env(family: str, model: str, hip: bool, in_budget: bool, arc
 def menu_families(hip: bool) -> list:
     """The families the model menu lists, in menu order.  The NVFP4 packs run on NVIDIA cards only (the AMD and Intel
     engines have no NVFP4 kernels), so on those the menu does not offer them; `--family nvfp4` still says why not.
-    A "cuda_only" family (mistral4) is left out there too: it is supported and tested on NVIDIA cards only."""
-    return [f for f in FAMILIES if not (hip and (FAMILIES[f].get("ready") or FAMILIES[f].get("cuda_only")))]
+    A "nvidia_only" family (mistral4) is left out there too: it is supported and tested on NVIDIA cards only."""
+    return [f for f in FAMILIES if not (hip and (FAMILIES[f].get("ready") or FAMILIES[f].get("nvidia_only")))]
 
 
 def nvfp4_card_note(gpu) -> str:
@@ -10570,7 +10572,7 @@ def write_run_script(model, cfg_path, port, open_browser=True):
              "--port", str(port)] + (["--open"] if open_browser else [])
     if WIN:
         script = home() / f"run-{model.lower()}.bat"
-        script.write_bytes(("@echo off\r\ntitle PolyStrata " + model + "\r\ncd /d \"" + str(ROOT) + "\"\r\n" +
+        script.write_bytes(("@echo off\r\ntitle Petit Chonk " + model + "\r\ncd /d \"" + str(ROOT) + "\"\r\n" +
                             " ".join(f'"{x}"' for x in serve) + "\r\nif errorlevel 1 pause\r\n").encode("utf-8"))
         # bytes, not text: the \r\n is written here, and text mode on Windows would turn each one into \r\r\n (#1939)
     else:
@@ -10884,6 +10886,53 @@ def poly_draft_on(a, paths) -> bool:
             return False
         return True
     return True
+
+
+def poly_saved_cache_bias(paths) -> str | None:
+    """--cache-bias of an earlier run config of this model (the first of `paths` there is): its value, "off" when that
+    config has none; None without an earlier config."""
+    for p in paths:
+        if p is None or not p.is_file():
+            continue
+        try:
+            args = json.loads(p.read_text(encoding="utf-8-sig")).get("args")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(args, list):
+            return flag_value(args, "--cache-bias") or "off"
+    return None
+
+
+def poly_cache_bias(a, fam: dict, saved_paths) -> str | None:
+    """The cache bias (Petit Chonk 1.1.0): while the model writes, a word's router scores get this much added for each
+    expert already in VRAM, so fewer are read from RAM; the weights of the experts picked stay the router's own.  A
+    family with "cache_bias" offers it (mistral4), off by default: off keeps the routing the model's accuracy was
+    verified with.  --cache-bias sets it; otherwise it is asked, Enter (and --yes) taking this model's earlier choice,
+    else off.  Returns the value for --cache-bias in the run config, or None (off, or a family without it)."""
+    offered = fam.get("cache_bias")
+    if not offered:
+        return None
+    choices = ["off", *offered]
+    value = getattr(a, "cache_bias", None)
+    if value is None:
+        saved = poly_saved_cache_bias(saved_paths)
+        keep = saved if saved in choices else "off"
+        say()
+        say("  Cache bias: for each word, the model picks 4 of its 128 experts in every layer. With the bias, an expert")
+        say("  already in VRAM counts a little more in that pick while it writes, so fewer are read from RAM: faster")
+        say("  writing, and text a little different from the model's own pick (docs/MISTRAL4.md has the measurements).")
+        say("  1) off    (recommended: the model's own pick, with which its accuracy was verified)")
+        for i, v in enumerate(offered, 2):
+            say(f"  {i}) {v:<6} ({offered[v]})")
+        value = choices[int(ask("Cache bias?", [str(i) for i in range(1, len(choices) + 1)],
+                                str(choices.index(keep) + 1), a.yes)) - 1]
+    elif value not in choices:
+        fail(f"--cache-bias {value}: {fam['title']} takes " + ", ".join(choices))
+    if value == "off":
+        ok("cache bias: off (the model's own pick of experts)")
+        return None
+    ok(f"cache bias: {value} (--cache-bias in the config: an expert in VRAM counts {value} more while the model writes)")
+    return value
 
 
 def poly_asset() -> str:
@@ -11513,7 +11562,7 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
     _sg = getattr(a, "_custom_gguf_shards", None)
     fam = FAMILIES[family]
     title = fam["title"]
-    if hip and fam.get("cuda_only"):
+    if hip and fam.get("nvidia_only"):
         fail(f"{title} is supported and tested on NVIDIA cards (CUDA) only: its engine for AMD and Intel cards is "
              "neither built nor tested", "use an NVIDIA card; sponsorship for other cards is welcome (README)")
     if hip and WIN:   # the engine is compiled here from AMD's ROCm Windows wheels (rocm_win_root)
@@ -11542,6 +11591,7 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
         ("--vision", not sees and a.vision not in (None, "no", "none")),
         ("--vision-tokens", not sees and a.vision_tokens is not None),
         ("--kv", a.kv and a.kv != "fp16" and family not in POLY_KV.get(a.kv, ())),
+        ("--cache-bias", a.cache_bias not in (None, "off") and not fam.get("cache_bias")),
         ("--kv-streaming", a.kv_streaming != "auto" and family not in POLY_KV_STREAMING),
         ("--basinkv", getattr(a, "basinkv", False) and (family not in POLY_BASINKV or sys.platform == "darwin")),
         ("--inkling-small-card", getattr(a, "inkling_small_card", None) and not fam.get("small_card_args")),
@@ -11833,7 +11883,7 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
         ok(f"vision encoder: {mmproj}")
     ok("model file present")
 
-    step(6, "preparing the model for PolyStrata")
+    step(6, "preparing the model for Petit Chonk")
     pack_tag = fam.get("pack_tag", fam["tag"]) + custom_gguf_tag(_sg, model)
     pack = find_in([data, *elsewhere], f"packs/{pack_tag.lower()}") or data / "packs" / pack_tag.lower()
     if not (pack / "tokenizer" / "vocab.json").exists():
@@ -11879,6 +11929,11 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
            "that much less)")
     if fam.get("tail_skip"):
         args += ["--tail-skip", str(fam["tail_skip"])]
+    if fam.get("engine_args"):                         # mistral4: one token a step, as its parity was verified
+        args += fam["engine_args"]
+        ok("engine options for this model: " + " ".join(fam["engine_args"]))
+    if bias:                                           # poly_cache_bias(): a value the family offers, not off
+        args += ["--cache-bias", bias]
     small = poly_small_card(a, fam, [cfg_path, adopted if adopted is not None and adopted.name == cfg_path.name else None])
     part = small is not None and not multi and poly_held_gb(d, vram) < d["arena_gb"]
     if part and small == "on":
@@ -12731,7 +12786,7 @@ def install_own_path(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopte
             verify_sha256(mmproj, *fam["sha256"][mmproj.name], own=bool(a.gguf_dir))
         ok(f"vision encoder: {mmproj}")
 
-    step(6, "preparing the model for PolyStrata")
+    step(6, "preparing the model for Petit Chonk")
     data, _ = data_folder_for(a)
     pack = data / "packs" / tag.lower()            # only the tokenizer: the engine reads the GGUF itself
     if not (pack / "tokenizer" / "vocab.json").exists():
@@ -13109,7 +13164,7 @@ def install_hy4_flash(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopt
     engram = paths[hy4_family.ENGRAM_FILE] if hy4_family.ENGRAM_FILE in paths else folder / hy4_family.ENGRAM_FILE
     ok(f"Engram file: {engram}")
 
-    step(6, "preparing the model for PolyStrata")
+    step(6, "preparing the model for Petit Chonk")
     data, _ = data_folder_for(a)
     tokdir = hy4_tokenizer_dir(paths[files[0]], data / "packs" / tag.lower() / "tokenizer", engine_program, a=a, folder=folder, own=own, data=data)
     if tokdir is None:
@@ -13526,7 +13581,7 @@ def install_qwen4(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, por
             verify_sha256(dst, fsize, fsha)
         ok(f"DFlash2 drafter: {dflash2_dir}")
 
-    step(6, "preparing the model for PolyStrata")
+    step(6, "preparing the model for Petit Chonk")
     pack = find_in([data, *elsewhere], f"packs/{tag.lower()}") or data / "packs" / tag.lower()
     if not (pack / "tokenizer" / "vocab.json").exists():
         run([sys.executable, str(ROOT / "tools" / "strata_tokenizer.py"), "--gguf", str(shards[0]), "--out", str(pack)],
@@ -14034,7 +14089,7 @@ def mac_control_setup(a) -> int:
             verify_sha256(mmproj, *ISTA_FILES[fam["mmproj"]])
         ok(f"vision encoder: {mmproj}" + (" (Unsloth's mmproj-F16.gguf, SHA-256 checked)" if kind == "alt" else " (SHA-256 checked)" if kind == "renamed" else ""))
 
-    step(6, "preparing the model for PolyStrata")
+    step(6, "preparing the model for Petit Chonk")
     pack = find_in(roots, f"packs/{tag.lower()}") or data / "packs" / tag.lower()
     env = dict(os.environ, **gguf_py_env())
     shards = [files[0], files[0]] if family in ("gyro", "swift") else files      # Gyro (one file) and Swift (n-gram table in shard 1)
@@ -14209,6 +14264,10 @@ def main() -> int:
                          "Tiel Coder, MiniCPM-V, Kolibri, Flint, LFM2.5, Inkling 2 Mini, Qwen4), q4_0 (Qwen4), nvfp4 "
                          "(alias fp4; Qwen4 on an NVIDIA card from Ampere on), fp8 (Inkling 2 Mini on an NVIDIA card from "
                          "Ampere on), int8 or int8k (Gemma 4), fp16 (the default)")
+    ap.add_argument("--cache-bias", choices=["off", "0.25", "0.5"],
+                    help="Mistral Small 4: while it writes, an expert already in VRAM counts this much more when a "
+                         "word picks its experts - faster writing, text a little different from the model's own pick "
+                         "(docs/MISTRAL4.md). off (the default), 0.25 or 0.5; remembered for this model")
     ap.add_argument("--vision", choices=["yes", "no", "none", "gpu", "cpu"],
                     help="let the model read images (on by default where the model can; yes = the best reader for this card: the CPU "
                          "under 24 GB of VRAM, the GPU from 24 GB, any make; gpu / cpu = that reader; no = text only)")
@@ -14477,9 +14536,9 @@ def main() -> int:
             a.gpus = ",".join(str(i) for i in order)
         else:
             a.gpu = order[0]
-    say("PolyStrata - " + ({**FAMILIES, **OWN_PATH_FAMILIES, **HY4_FAMILIES, **QWEN4_FAMILIES}.get(a.family) or {}).get("title",
-                                                                                  "Qwen3.8-Flash-Next, GLM 5.3 Flash and smaller MoE models")
-        + " on a normal PC (a GPU + system RAM + CPU)")
+    say("Petit Chonk - " + ({**FAMILIES, **OWN_PATH_FAMILIES, **HY4_FAMILIES, **QWEN4_FAMILIES}.get(a.family) or {}).get("title",
+                                                                                   "Mistral Small 4")
+        + " on a normal PC (a GPU + system RAM + CPU); a fork of PolyStrata")
     have = installed_configs()
     if a.update or not (a.setup or a.model or a.family or a.check or a.no_start or a.calibrate or a.rollback_engine):
         from strata_control import retired

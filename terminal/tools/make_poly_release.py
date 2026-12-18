@@ -13,6 +13,7 @@ matching `terminal/setup.py`'s `get_poly_prebuilt()` / `poly_asset()` naming and
     (prevents `nvidia-nvvm>=13.1` / `ptxas Unsupported .version 9.5` drift).
   - Windows `cublas64_13.dll` auto-discovery for smoke tests (prevents `0xC0000135`).
   - Dynamic macOS `.metal` shader discovery from `engine/metal/src/poly/*.metal`.
+  - Petit Chonk: the Windows zip carries the licence notices of the code in it (NOTICES) beside the programs.
   - Machine-readable G0 attestation sidecars (`polystrata.g0-attestation/v1`) and source-archive
     SHA-256 / `SHA256SUMS.txt` helpers.
 
@@ -54,6 +55,11 @@ import binary_deps  # noqa: E402
 import setup  # noqa: E402
 
 ARCHS = [75, 80, 86, 89, 120]   # RTX 20, A100/A-series, RTX 30, RTX 40, RTX 50
+# Petit Chonk: MIT asks for the copyright and permission notice with every copy, and the zip is also downloaded on
+# its own: the repository's licence (the Strata project's, PolyStrata's and Petit Chonk's lines) and ggml's, kept in
+# engine/third_party/ggml.  stage_notices() puts them in the Windows zip, beside the programs.
+NOTICES = {"LICENSE.txt": REPO_ROOT / "LICENSE",
+           "LICENSE-ggml.txt": REPO_ROOT / "engine" / "third_party" / "ggml" / "LICENSE"}
 BUILD_FINGERPRINT_SCHEMA = "polystrata.build-fingerprint/v1"
 BUILD_FINGERPRINT_FILE = ".polystrata-build-fingerprint.json"
 G0_ATTESTATION_SCHEMA = "polystrata.g0-attestation/v1"
@@ -1340,6 +1346,16 @@ def _check_clean_sources(platform_key: str) -> None:
         sys.exit("the engine sources are not those of a commit:\n" + dirty)
 
 
+def stage_notices(stage: Path, platform_key: str) -> list[str]:
+    """The licence notices (NOTICES) copied into a Windows stage, before it is packed; the names copied.  A missing
+    notice stops the release (FileNotFoundError) rather than shipping a zip without it."""
+    if normalize_platform(platform_key) != "win32-x64":
+        return []
+    for name, path in NOTICES.items():
+        shutil.copy2(path, stage / name)
+    return list(NOTICES)
+
+
 def _pack_archive(stage_dir: Path, archive_path: Path, platform_key: str) -> None:
     key = normalize_platform(platform_key)
     archive_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1703,6 +1719,8 @@ def main(argv: list[str] | None = None) -> int:
             bad_deps = binary_deps.uncovered(stage)
             if bad_deps:
                 sys.exit(f"macOS binary dependency closure check failed: {bad_deps}")
+
+        stage_notices(stage, platform_key)
 
         prof = ROOT / "data" / "profiles" / "qwen4exp-40x256.prof"
         if prof.is_file() and platform_key in ("win32-x64", "linux-x64"):

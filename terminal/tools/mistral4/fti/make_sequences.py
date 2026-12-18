@@ -31,9 +31,9 @@ from pathlib import Path
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 import mistral_common
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 SRC = ROOT / "fti" / "sources"
-REPO = Path(__file__).resolve().parents[3]   # this repository
+REPO = Path(__file__).resolve().parents[4]   # this repository (terminal/tools/mistral4/fti/ is four down)
 FULL = REPO   # the candidate checkout: this repository
 MODEL = ROOT / (r"models\unsloth-Mistral-Small-4-119B-2603-GGUF@bd93c721\UD-Q4_K_M"
                 r"\Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf")
@@ -145,7 +145,7 @@ def main(out):
         print(f"{name:9s} {kind:5s} {len(text):6d} chars {len(ref):6d} ids  parity gguf {ref == a} dir {ref == b}"
               f"  seen {seen}", flush=True)
     # the tokenizer's unit tests on mistral4/full
-    sys.path.insert(0, str(FULL / "tools"))
+    sys.path.insert(0, str(FULL / "terminal" / "tools"))
     tspec = importlib.util.spec_from_file_location("t_tekken", FULL / "tools" / "test_strata_tokenizer_tekken.py")
     tmod = importlib.util.module_from_spec(tspec)
     tspec.loader.exec_module(tmod)

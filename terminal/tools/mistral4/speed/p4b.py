@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 HERE = Path(__file__).resolve().parent
 B2 = ROOT / r"pub\p4\freeze_a\b2_windows.jsonl"
 P4A_MANIFEST = ROOT / r"pub\p4\FROZEN_P4A_v1.sha256"   # B2's windows are checked against it before use

@@ -347,7 +347,7 @@ from serve.server_parts.openai_api import (  # noqa: F401  (moved unchanged, fil
     openai_collect,
 )
 from serve.frontend import (CALL_END, CALL_START, DSML, FUNC_END, FUNC_START, GEMMA_CALL, IMAGE_PARTS, LFM2_CALL, TEXT_PARTS, THINK_END,  # noqa: E402
-                            ChatTemplate, Event, OutputParser,
+                            MISTRAL_PRE, ChatTemplate, Event, OutputParser,
                             InklingOutputParser, INK_END, INK_MSG, INK_TEXT_OPEN, inkling_forced_call,
                             parser_for_template, anthropic_cache_breakpoints, anthropic_to_messages, anthropic_tools, _filter_empty_turns, _text_of,
                             forced_call, gemma_model_turn, images_of, literal_tags, mark_think_literals, openai_to_messages, require_messages,
@@ -705,7 +705,10 @@ QUEUE_BEAT_S = 10.0         # a request waiting for the single turn sends a keep
 TURN_OPENERS = {"function": ("<|im_start|>",), "gemma": ("<|turn>",),
                 "glm": ("<|system|>", "<|developer|>", "<|user|>", "<|assistant|>", "<|observation|>"),
                 "dsml": ("<｜User｜>", "<｜Assistant｜>"), "lfm2": ("<|im_start|>",),
-                "inkling": ("<|message_system|>", "<|message_user|>", "<|message_tool|>", "<|message_model|>")}
+                "inkling": ("<|message_system|>", "<|message_user|>", "<|message_tool|>", "<|message_model|>"),
+                # Mistral Small 4: none, as before Petit Chonk P3 (its pack fell into "function", whose opener is no
+                # single Tekken token)
+                "mistral": ()}
 # A model whose turns are not its call format's: Laguna writes GLM's calls, and of its turn tags only <assistant> is
 # one token (<system>, <user> and <tool_response> are text)
 TURN_OPENERS_OF_PRE = {"laguna": ("<assistant>",)}
@@ -8108,7 +8111,7 @@ class Service:
         self.qwen4 = (pre == "qwen4") or bool(getattr(self.template, "_is_qwen4", False))
         self.call_format = "glm" if pre in ("glm4", "glm5", "flint", "laguna") else "gemma" if pre == "gemma4" else \
             "dsml" if pre in ("joyai-llm", "deepseek-v3") else "lfm2" if pre == "lfm2" else \
-            "inkling" if pre == "inkling2" else "function"
+            "inkling" if pre == "inkling2" else "mistral" if pre in MISTRAL_PRE else "function"
         self.text_open_ids = []
         if self.call_format == "inkling":       # its replies are typed blocks, whatever its template says of tools
             self.parser_cls = InklingOutputParser
@@ -10837,6 +10840,12 @@ class Service:
             kwargs["reasoning_effort"] = "high"
         if self.openai_tools and tools:   # their templates read a tool as OpenAI sends it (_read_tokenizer())
             tools = [{"type": "function", "function": t} for t in tools]
+        if self.call_format == "mistral":
+            # Mistral Small 4's template takes two efforts and raises on any other: every level of thinking a client
+            # asks for is "high"; no thinking, or none asked for, is "none" (the template's own default).  Its effort
+            # is written at the prompt's start ([MODEL_SETTINGS]), so effort_end's split below does not apply.
+            kwargs["reasoning_effort"] = "none" if off or effort in (None, "", "none") else "high"
+            return self.template.render(messages, tools=tools, **kwargs)
         if self.call_format == "inkling":
             if getattr(self.template, "_has_emit_effort", False):
                 return self._render_inkling_cached(messages, tools, kwargs, off)
@@ -11327,6 +11336,8 @@ class Service:
                 kw.pop("reasoning_effort", None)
             elif self.qwen4 and kw.get("reasoning_effort") == "medium":
                 kw["reasoning_effort"] = "high"
+        if self.call_format == "mistral":              # render_prompt()'s two efforts, so the head renders as the prompt does
+            kw["reasoning_effort"] = "none" if off or effort in (None, "", "none") else "high"
         if self.openai_tools and marked_tools:
             marked_tools = [{"type": "function", "function": t} for t in marked_tools]
         kw["add_generation_prompt"] = False

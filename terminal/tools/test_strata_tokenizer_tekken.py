@@ -71,9 +71,13 @@ class Mistral4Refusal(unittest.TestCase):
         with self.assertRaises(ValueError):
             _from_metadata(dict(BASE, **{"general.architecture": "mistral4", "tokenizer.ggml.pre": "qwen35"}))
 
-    def test_other_architectures_keep_the_fallback(self):
-        tk = _from_metadata(dict(BASE, **{"general.architecture": "qwen35moe", "tokenizer.ggml.pre": "unknown-name"}))
-        self.assertEqual(tk.pre_pattern, ST.QWEN35_PATTERN)
+    def test_other_architectures_follow_upstreams_rule(self):
+        # upstream (v0.2.20-poly.16) refuses an unknown name itself, for every architecture (UnknownPreTokenizer); the
+        # mistral4 check changes nothing for another architecture: a known name keeps its own rule
+        tk = _from_metadata(dict(BASE, **{"general.architecture": "qwen35moe", "tokenizer.ggml.pre": "qwen2"}))
+        self.assertEqual(tk.pre_pattern, ST.QWEN2_PATTERN)
+        with self.assertRaises(ST.UnknownPreTokenizer):
+            _from_metadata(dict(BASE, **{"general.architecture": "qwen35moe", "tokenizer.ggml.pre": "unknown-name"}))
 
 
 if __name__ == "__main__":

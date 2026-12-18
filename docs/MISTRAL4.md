@@ -24,7 +24,7 @@ option for faster writing: what it changes, and what was measured.
 
 ## What setup writes
 
-`SETUP.bat --family mistral4` (or the menu) writes a run config with:
+`START-HERE.bat --family mistral4` (or the menu) writes a run config with:
 - `--max-context 16384`. The menu recommends 16K, the longest context the port was checked at. 32K, 64K and 128K
   are offered as "not verified for this model".
 - `--lookup 0 --window 1`: one token a step. The engine's default guesses ahead, which was not checked for this
@@ -119,7 +119,7 @@ lm-evaluation-harness's formats at `v0.4.13`):
 - McNemar's test on the items where they differ: p = 1.0 for every task and pooled.
 - ARC's length-normalized accuracy is 65.3% for both.
 - These are parity measures: they show the two engines score the model the same way, not how good the model is.
-- The datasets and their licences are listed in [`tools/mistral4/README.md`](../tools/mistral4/README.md#data-and-licences).
+- The datasets and their licences are listed in [`terminal/tools/mistral4/README.md`](../terminal/tools/mistral4/README.md#data-and-licences).
 
 ## Speed
 
@@ -188,7 +188,7 @@ In practice, the bias changes how the model writes, not how it reads a long prom
 
 - **Setup asks** for Mistral Small 4 only: "Cache bias?", with `off` (recommended), `0.25` or `0.5`, the two values
   that were measured. Enter keeps the model's earlier choice; on a first install, that is off. To set it without
-  the question: `SETUP.bat --family mistral4 --cache-bias 0.25` (or `0.5`, or `off`).
+  the question: `START-HERE.bat --family mistral4 --cache-bias 0.25` (or `0.5`, or `off`).
 - **Where it is kept:** a value other than off goes into the model's run config (`strata-mistral4-ud-q4_k_m.json`)
   as `--cache-bias <λ>`. Later setup runs keep it until you choose `off`, which removes it.
 - **How to see that it is on:** when the engine starts with it, it prints a line beginning
@@ -307,7 +307,7 @@ on UD-Q4_K_M, so it combines the file's own loss with the bias's:
   - The speed and perplexity runs used a 16K context. Each started from a fresh copy of the same warm expert
     profile: the one learned by the 8,192-token runs behind this page's speed figures.
   - The multiple-choice runs used the benchmark harness's own settings.
-- **The scripts** are in [`tools/mistral4/cache_bias/`](../tools/mistral4/cache_bias/). Each one's docstring says
+- **The scripts** are in [`terminal/tools/mistral4/cache_bias/`](../terminal/tools/mistral4/cache_bias/). Each one's docstring says
   exactly what it does.
   - `qd_smoke.py`: the four-file test (speed and quality).
   - `qd_vs_ref.py` and `qd_split.py`: the pairing with llama.cpp, and the split into the file's loss and the bias's.
@@ -327,5 +327,5 @@ on UD-Q4_K_M, so it combines the file's own loss with the bias's:
 
 ## Reproducing the checks
 
-The tools that produced these results are in [`tools/mistral4/`](../tools/mistral4/), with what each does and what
+The tools that produced these results are in [`terminal/tools/mistral4/`](../terminal/tools/mistral4/), with what each does and what
 it needs. The model file, the data and llama.cpp are fetched separately.

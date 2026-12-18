@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 QD = ROOT / r"pub\explore\qd1"
 P5 = ROOT / r"pub\p5\run1"
 WINDOWS = ("w00", "w24", "w48")

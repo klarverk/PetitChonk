@@ -49,10 +49,10 @@ Writing speed depends mostly on RAM bandwidth and VRAM: more of either helps.
 
 ## Install
 
-On Windows, run `START-HERE.bat` (or `SETUP.bat`) and pick Mistral Small 4, or:
+On Windows, run `START-HERE.bat` and pick Mistral Small 4, or:
 
 ```
-SETUP.bat --family mistral4
+START-HERE.bat --family mistral4
 ```
 
 Setup downloads the ready-made `strata-poly` engine from this repository's releases, the model file (pinned and
@@ -151,30 +151,30 @@ llama.cpp is `llama-bench` with the experts of the first four layers on the card
   file on these inputs. It is the project's own check, not an independent one. Other quantizations, cards,
   operating systems, sampling and contexts above 16K are not covered.
 
-The tools are in [`tools/mistral4/`](tools/mistral4/). Details: [docs/MISTRAL4.md](docs/MISTRAL4.md).
+The tools are in [`terminal/tools/mistral4/`](terminal/tools/mistral4/). Details: [docs/MISTRAL4.md](docs/MISTRAL4.md).
 
 ## Using the rest of PolyStrata
 
 Apart from Mistral Small 4, the cache bias and the name (in the web app, the window titles and setup's texts), the
 code here is PolyStrata's.
 [PolyStrata's README](https://github.com/simplexai-labs/PolyStrata#readme) and the [docs](docs/) folder describe it.
-The translated READMEs (`README.de.md`, `README.es.md`, `README.fr.md`, `README.ja.md`, `README.pt-BR.md`,
-`README.tr.md`, `README.zh-CN.md`) are PolyStrata's, and describe PolyStrata.
+The translated READMEs (`README.de.md`, `README.es.md`, `README.fr.md`, `README.hu.md`, `README.ja.md`,
+`README.ko.md`, `README.pt-BR.md`, `README.tr.md`, `README.zh-CN.md`) are PolyStrata's, and describe PolyStrata.
 
 ## Built with
 
-- **PolyStrata `v0.1.45-poly.10`**, commit
-  [`3e164216`](https://github.com/simplexai-labs/PolyStrata/commit/3e1642161198c50ff1abed4046f4e4f476099dbb): the
-  upstream base of this release.
+- **PolyStrata `v0.2.20-poly.16`**, commit
+  [`bb3381bd`](https://github.com/simplexai-labs/PolyStrata/commit/bb3381bda362cfac82dd15ae5ff791f95672f9ce): the
+  upstream base of this code. Release 1.1.0 was built on `v0.1.45-poly.10` (`3e164216`).
 - **ggml** (MIT, the ggml authors), from llama.cpp
   [`3cf03257`](https://github.com/ggml-org/llama.cpp/commit/3cf03257f219afbe7334045ff7c6a06ac68c627d). Its CPU
-  backend and quantization formats are compiled into `strata-poly`, and setup downloads that llama.cpp source with
-  its `gguf-py`.
+  backend and quantization formats are compiled into `strata-poly`. Its source is kept in
+  `engine/third_party/ggml`, and llama.cpp's `gguf-py`, which setup uses, in `engine/third_party/strata-gguf-py`.
 - **CUDA 13.0.** The ready-made engine is built with it for RTX 20 to RTX 50 cards. Setup installs NVIDIA's CUDA
   13.0 runtime and cuBLAS from pip; the card needs an NVIDIA driver that supports CUDA 13.0 (tested with 596.36).
 - **Python 3.10 or newer.** `START-HERE.bat` installs Python 3.12 for your user account if it finds none.
 - **For the checks only:** llama.cpp `c7518dbe` and Mistral's `mistral-common`; see
-  [`tools/mistral4/`](tools/mistral4/).
+  [`terminal/tools/mistral4/`](terminal/tools/mistral4/).
 
 ## Credits
 

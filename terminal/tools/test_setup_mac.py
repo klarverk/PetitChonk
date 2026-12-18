@@ -742,7 +742,9 @@ class SmallerModelCatalog(unittest.TestCase):
     def test_uses_shared_family_sizes_and_filenames(self):
         catalog = M.smaller_model_catalog()
         shared = {**setup.FAMILIES, **setup.QWEN4_FAMILIES}
-        self.assertEqual(set(catalog), {f for f,d in shared.items() if d.get("engine")=="poly"})
+        # a family marked nvidia_only (mistral4) is not offered on a Mac
+        self.assertEqual(set(catalog), {f for f,d in shared.items()
+                                        if d.get("engine")=="poly" and not d.get("nvidia_only")})
         for family, entry in catalog.items():
             self.assertTrue(entry["metal_ready"])
             self.assertFalse(entry["model_validated"])

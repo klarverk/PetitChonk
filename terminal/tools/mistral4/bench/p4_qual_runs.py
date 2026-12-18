@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (tools/mistral4/README.md)
+ROOT = Path(os.environ.get("PETITCHONK_WORK", "."))   # the work folder (terminal/tools/mistral4/README.md)
 PY = sys.executable
 P4 = Path(__file__).resolve().parent
 BINARY = Path(os.environ.get("PETITCHONK_BINARY") or ROOT / r"release\build-p2\strata-poly.exe")   # the candidate

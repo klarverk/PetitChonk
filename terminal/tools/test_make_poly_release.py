@@ -674,5 +674,91 @@ class G0AttestationAndSourceArchiveTests(unittest.TestCase):
             self.assertIn("source-archive.sha256.json", sums_text)
 
 
+class PetitChonkNotices(unittest.TestCase):
+    """Petit Chonk 1.1.0's zip tests (tools/test_make_poly_release.py there), on this main(): beside the two programs and
+    BUILD.json the Windows zip carries the licence notices of the code in it, the repository's LICENSE and ggml's, byte
+    for byte; and setup installs such a zip, notices and all.  Nothing is compiled: the programs are reused, strictly."""
+
+    POLY, VIS = b"MZ\x90\x00poly", b"MZ\x90\x00vis"
+
+    @staticmethod
+    def fake_hash(parts):
+        if tuple(parts) == setup.ENGINE_SOURCES:
+            return SRC_ENGINE
+        if tuple(parts) == setup.VISION_SOURCES:
+            return SRC_VISION
+        return "aabbccddeeff0011"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        meta = mpr.build_release_metadata(
+            platform_key="win32-x64", version="0.1.66", engine_src=SRC_ENGINE, vision_src=SRC_VISION,
+            commit=COMMIT_40, tag="v0.2.20-poly.16", cuda_mm="13.0", toolkit=13, msvc_toolset="14.44",
+            cuda_version="13.0.88")
+        prev = _write_win_candidate(root / "prev", meta, poly_bytes=self.POLY, vision_bytes=self.VIS)
+        out = root / "out"
+        with mock.patch.object(mpr, "detect_target_platform", return_value=("win32-x64", "cuda")), \
+                mock.patch.object(setup, "source_hash", side_effect=self.fake_hash), \
+                mock.patch.object(setup, "source_version", return_value="0.1.66"), \
+                mock.patch.object(setup, "find_nvcc", return_value=(None, None)), \
+                mock.patch.object(setup, "cmake_build", side_effect=AssertionError("must not compile")), \
+                mock.patch.object(mpr, "run_smoke_tests", return_value=True), \
+                mock.patch("builtins.print"):
+            rc = mpr.main([str(out), "--skip-clean-check", "--tag", "v0.2.20-poly.17", "--commit", COMMIT_40,
+                           "--reuse-engine-from", str(prev), "--reuse-strict",
+                           "--no-emit-attestation"])
+        self.assertEqual(rc, 0)
+        self.zip = out / "strata-poly-windows-x64-aabbccddeeff0011.zip"
+
+    def test_the_zip_carries_the_two_notices_beside_the_programs(self):
+        with zipfile.ZipFile(self.zip) as f:
+            names = set(f.namelist())
+        self.assertLessEqual({"strata-poly.exe", "strata-vision.exe", "BUILD.json", "LICENSE.txt", "LICENSE-ggml.txt"},
+                             names)
+        self.assertEqual(names - {"strata-poly.exe", "strata-vision.exe", "BUILD.json", "LICENSE.txt",
+                                  "LICENSE-ggml.txt"}, {n for n in names if n.startswith("profiles/")})
+
+    def test_the_notices_are_the_repository_files_byte_for_byte(self):
+        with zipfile.ZipFile(self.zip) as f:
+            self.assertEqual(f.read("LICENSE.txt"), (REPO_ROOT / "LICENSE").read_bytes())
+            self.assertEqual(f.read("LICENSE-ggml.txt"),
+                             (REPO_ROOT / "engine" / "third_party" / "ggml" / "LICENSE").read_bytes())
+
+    def test_the_notices_name_their_holders(self):
+        with zipfile.ZipFile(self.zip) as f:
+            ours, ggml = f.read("LICENSE.txt").decode(), f.read("LICENSE-ggml.txt").decode()
+        for holder in ("Niko1221", "the PolyStrata contributors", "the Petit Chonk contributors"):
+            self.assertIn(holder, ours)
+        self.assertIn("The ggml authors", ggml)
+        for text in (ours, ggml):
+            self.assertIn("The above copyright notice and this permission notice shall be included", text)
+
+    def test_the_programs_and_build_json_are_as_before(self):
+        with zipfile.ZipFile(self.zip) as f:
+            self.assertEqual(f.read("strata-poly.exe"), self.POLY)
+            self.assertEqual(f.read("strata-vision.exe"), self.VIS)
+            meta = json.loads(f.read("BUILD.json"))
+        self.assertEqual((meta["source"], meta["src"], meta["vision_src"], meta["archs"], meta["cuda"]),
+                         ("release", SRC_ENGINE, SRC_VISION, mpr.ARCHS, "13.0"))
+
+    def test_setup_installs_the_zip_with_its_notices(self):
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        eng = repo / setup.ENGINE_POLY_DIR
+        with mock.patch.object(setup, "ROOT", repo), mock.patch.object(setup, "WIN", True), \
+                mock.patch.object(setup, "POLY_PREBUILT_URL", str(self.zip.parent)), \
+                mock.patch.object(setup, "source_hash", side_effect=self.fake_hash), \
+                mock.patch.object(setup, "cpu_info", lambda: ("an AVX2 CPU", True, False)), \
+                mock.patch.object(setup, "pip_cuda_libs", lambda toolkit=13: None), \
+                mock.patch("builtins.print"):
+            self.assertTrue(setup.get_poly_prebuilt({"arch": 89, "driver": "581.57"}))
+        self.assertEqual((eng / "strata-poly.exe").read_bytes(), self.POLY)
+        self.assertEqual((eng / "LICENSE.txt").read_bytes(), (REPO_ROOT / "LICENSE").read_bytes())
+        self.assertEqual((eng / "LICENSE-ggml.txt").read_bytes(),
+                         (REPO_ROOT / "engine" / "third_party" / "ggml" / "LICENSE").read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()
