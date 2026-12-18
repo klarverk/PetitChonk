@@ -28,6 +28,11 @@ merged in two steps: first upstream's `d0f2640d0`, where the engine's files move
 - The Mistral Small 4 tools moved to `terminal/tools/mistral4/`, and their tests to `terminal/tools/`.
 - `strata-poly` reads prompts with upstream's own kernels; 1.1.0 used llama.cpp's. The accuracy check against
   llama.cpp is to be run again on them before a release.
+- Two defaults for Mistral Small 4 only, so that it keeps about as many experts in VRAM, and as many CPU threads, as
+  in 1.1.0:
+  - a drop in Windows' VRAM budget while the expert cache is mapped is not taken as upstream's "WDDM VRAM cliff";
+    the mapping still stays inside the budget;
+  - with no `--threads`, 70% of the logical CPUs. Upstream caps a hybrid CPU lower: 13 of an i7-14700K's 28.
 
 ## [1.1.0] - 2026-11-23
 

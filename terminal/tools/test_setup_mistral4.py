@@ -66,7 +66,7 @@ class OtherFamilies(unittest.TestCase):
     def test_no_other_family_has_mistral4_s_own_choices(self):
         for f, fam in setup.FAMILIES.items():
             if f != "mistral4":
-                for key in ("engine_args", "context", "verified_context", "cuda_only", "cache_bias"):
+                for key in ("engine_args", "context", "verified_context", "nvidia_only", "cache_bias"):
                     self.assertNotIn(key, fam, f)
         for f, fam in setup.OWN_PATH_FAMILIES.items():
             self.assertNotIn("cache_bias", fam, f)

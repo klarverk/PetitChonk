@@ -98,7 +98,7 @@ def main(out):
             ids += tk.encode(text[pos:], bos=False, eos=False)
         return ids
 
-    spec = importlib.util.spec_from_file_location("st_full", FULL / "tools" / "strata_tokenizer.py")
+    spec = importlib.util.spec_from_file_location("st_full", FULL / "terminal" / "tools" / "strata_tokenizer.py")
     st = importlib.util.module_from_spec(spec)
     sys.modules["st_full"] = st
     spec.loader.exec_module(st)
@@ -146,7 +146,7 @@ def main(out):
               f"  seen {seen}", flush=True)
     # the tokenizer's unit tests on mistral4/full
     sys.path.insert(0, str(FULL / "terminal" / "tools"))
-    tspec = importlib.util.spec_from_file_location("t_tekken", FULL / "tools" / "test_strata_tokenizer_tekken.py")
+    tspec = importlib.util.spec_from_file_location("t_tekken", FULL / "terminal" / "tools" / "test_strata_tokenizer_tekken.py")
     tmod = importlib.util.module_from_spec(tspec)
     tspec.loader.exec_module(tmod)
     buf = io.StringIO()
@@ -156,8 +156,8 @@ def main(out):
     print("unit tests:", {k: tests[k] for k in ("run", "failures", "errors", "ok")})
     manifest = {"tokenizer": {"file": str(TEKKEN), "sha256": sha(TEKKEN.read_bytes()),
                               "package": f"mistral-common {mistral_common.__version__}"},
-                "candidate_tokenizer": {"file": str(FULL / "tools" / "strata_tokenizer.py"),
-                                        "sha256": sha((FULL / "tools" / "strata_tokenizer.py").read_bytes()),
+                "candidate_tokenizer": {"file": str(FULL / "terminal" / "tools" / "strata_tokenizer.py"),
+                                        "sha256": sha((FULL / "terminal" / "tools" / "strata_tokenizer.py").read_bytes()),
                                         "branch_head": subprocess.run(["git", "-C", str(FULL), "rev-parse", "HEAD"],
                                                                       capture_output=True, text=True).stdout.strip()},
                 "unit_tests": tests, "all_ok": ok_all and tests["ok"],

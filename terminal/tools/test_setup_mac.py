@@ -745,6 +745,7 @@ class SmallerModelCatalog(unittest.TestCase):
         # a family marked nvidia_only (mistral4) is not offered on a Mac
         self.assertEqual(set(catalog), {f for f,d in shared.items()
                                         if d.get("engine")=="poly" and not d.get("nvidia_only")})
+        self.assertNotIn("mistral4", catalog)
         for family, entry in catalog.items():
             self.assertTrue(entry["metal_ready"])
             self.assertFalse(entry["model_validated"])
