@@ -1,5 +1,5 @@
 {
-  "header.github": "PolyStrata на GitHub",
+  "header.github": "Petit Chonk на GitHub",
   "model.alreadyUnloaded": "Уже выгружена",
   "model.busy": "Модель занята",
   "model.confirmUnload": "Выгрузить модель и освободить GPU? Кнопка «Загрузить» или следующее сообщение вернёт её.",
