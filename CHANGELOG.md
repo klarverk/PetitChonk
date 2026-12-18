@@ -23,8 +23,8 @@ merged in two steps: first upstream's `d0f2640d0`, where the engine's files move
 
 - The repository has upstream's layout: the engine is in `engine/`, setup and the server in `terminal/`. ggml and
   llama.cpp's `gguf-py` are kept in `engine/third_party/`, so setup downloads no llama.cpp source.
-- `SETUP.bat` no longer exists: `START-HERE.bat --family mistral4` sets up Mistral Small 4, and
-  `START-HERE.bat` alone starts the installed model, or on a first run shows the menu.
+- The separate setup script, SETUP.bat, no longer exists: `START-HERE.bat --family mistral4` sets up Mistral
+  Small 4, and `START-HERE.bat` alone starts the installed model, or on a first run shows the menu.
 - The Mistral Small 4 tools moved to `terminal/tools/mistral4/`, and their tests to `terminal/tools/`.
 - `strata-poly` reads prompts with upstream's own kernels; 1.1.0 used llama.cpp's. The accuracy check against
   llama.cpp is to be run again on them before a release.
