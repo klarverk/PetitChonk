@@ -35,6 +35,12 @@ protected:
     void router_scores(const Layer& L, int n) override;
     void moe_shared(const Layer& L, int il, int n) override;
     void save_layer(int il, int64_t pos, uint8_t* dst) override { (void) il, (void) pos, (void) dst; }
+    // On a 16 GB card that drives the desktop (an RTX 5080 under Windows 11) the budget dips 0.7-1.2 GB at about 11 GB
+    // used and holds there; taken as the cliff, it kept about a third of the cache's experts out of VRAM.
+    bool wddm_budget_drop_is_cliff() const override { return false; }
+    // On an i7-14700K (8 P-cores, 12 E-cores, 28 logical CPUs) the P-core cap gives 13 threads; with 1.1.0's 20 this
+    // model wrote 2% faster on a fixed text (0.974 against 0.954 of 1.1.0's speed at --cache-bias 0.25).
+    bool hybrid_cpu_threads_cap() const override { return false; }
 
 private:
     /// A layer's attention weights (Layer has its norms and its experts), and its cache.

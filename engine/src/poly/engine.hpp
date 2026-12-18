@@ -983,6 +983,14 @@ public:
     /// Whether this architecture's route_card() applies Options::cache_bias on the card (via slots_moved()),
     /// allowing bell_on() and picks_like_alone() when --cache-bias > 0.
     virtual bool card_cache_bias() const { return false; }
+    /// Whether vmm_map_wddm_guarded() takes a WDDM budget drop of 256 MiB or more as the contention cliff (backs off
+    /// and caps later sizing with wddm_cliff_cap_) even when the lowered budget still has room.  An architecture that
+    /// says no still stops at the current budget, lowered or not; only the drop alone does not cap it.
+    virtual bool wddm_budget_drop_is_cliff() const { return true; }
+    /// Whether the CPU threads when --threads names none stop at the P-cores on a hybrid Windows CPU
+    /// (recommend_poly_threads()'s hybrid cap).  An architecture that says no takes 70% of the logical CPUs there, as
+    /// on a uniform CPU; a container's quota and the other platforms are unchanged.
+    virtual bool hybrid_cpu_threads_cap() const { return true; }
     /// Detailed breakdown of post-cache VRAM allocations charged before sizing the GPU expert cache (#1461).
     struct PostCacheVramBreakdown {
         size_t graphs = 0;   ///< solo/window CUDA graphs (~48 MiB)

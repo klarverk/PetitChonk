@@ -483,11 +483,15 @@ std::vector<long long> sample_linux_numa_pages(const std::vector<std::pair<const
 // beside another program's load on 8 CPUs, since a layer waits for its slowest thread and a thread that has to
 // share its CPU is the slowest.  A container with a CPU quota keeps them all: that is a server with no desktop
 // to leave CPU to, and GLM 5.3 Flash's CPU experts there take 15 ms a token with 18 threads where 12.8 with 24.
-int default_threads(bool stay_near = true) {
+// `hybrid_cap` false (Engine::hybrid_cpu_threads_cap()) takes a hybrid CPU's 70% too.
+int default_threads(bool stay_near = true, bool hybrid_cap = true) {
     bool quota = false;
 #ifdef _WIN32
-    const CpuTopologySummary topo = detect_win32_cpu_topology();
+    CpuTopologySummary topo = detect_win32_cpu_topology();
+    if (!hybrid_cap) topo.is_hybrid = false;
     if (topo.total_logical > 0) return recommend_poly_threads(topo, false, 0);
+#else
+    (void) hybrid_cap;
 #endif
     const int n = usable_cpus(&quota);
 #ifdef __linux__
@@ -2531,6 +2535,8 @@ size_t Engine::vmm_map_wddm_guarded(Mapped& m, size_t target_bytes, size_t piece
     }
     const size_t step_unit = std::max(grain_, piece / grain_ * grain_);
     constexpr uint64_t kCliffDropBytes = uint64_t(256) << 20;
+    const bool drop_is_cliff = wddm_budget_drop_is_cliff();
+    uint64_t drop_from_b = 0, drop_to_b = 0, drop_at_u = 0;   // the first drop mapped through when it is not the cliff
     while (m.mapped < aligned_target) {
         const size_t n = std::min(aligned_target - m.mapped, step_unit);
         if (n == 0) break;
@@ -2576,8 +2582,14 @@ size_t Engine::vmm_map_wddm_guarded(Mapped& m, size_t target_bytes, size_t piece
             (void) cudaGetLastError();
             break;
         }
-        const bool budget_collapsed =
+        const bool budget_dropped =
             dxgi_ok2 && peak_dxgi_b >= kCliffDropBytes && (dxgi_b2 + kCliffDropBytes <= peak_dxgi_b);
+        const bool budget_collapsed = budget_dropped && drop_is_cliff;
+        if (budget_dropped && !drop_is_cliff && drop_from_b == 0) {
+            drop_from_b = peak_dxgi_b;
+            drop_to_b = dxgi_b2;
+            drop_at_u = dxgi_u2;
+        }
         const bool over_margin =
             (cf2 < margin_bytes) || (dxgi_ok2 && (dxgi_u2 + (uint64_t) margin_bytes > dxgi_b2));
         if (!budget_collapsed && !over_margin) continue;
@@ -2621,6 +2633,17 @@ size_t Engine::vmm_map_wddm_guarded(Mapped& m, size_t target_bytes, size_t piece
                          m.mapped >> 20, target_cap_margin >> 20);
         }
         break;
+    }
+    if (drop_from_b > 0) {   // wddm_budget_drop_is_cliff() said no: what the mapping went on to, against the budget now
+        uint64_t b = 0, u = 0;
+        std::string why;
+        if (strata::platform::gpu_local_memory_budget(luid_, b, u, why) && b > 0)
+            std::fprintf(stderr,
+                         "strata-poly: WDDM budget %llu -> %llu MiB at %llu MiB used: not a cliff for this model; "
+                         "%s mapped inside the budget: %llu of %llu MiB used, arena=%zu MiB (margin=%zu MiB)\n",
+                         (unsigned long long) (drop_from_b >> 20), (unsigned long long) (drop_to_b >> 20),
+                         (unsigned long long) (drop_at_u >> 20), what, (unsigned long long) (u >> 20),
+                         (unsigned long long) (b >> 20), m.mapped >> 20, margin_bytes >> 20);
     }
     return m.mapped > start_mapped ? m.mapped - start_mapped : 0;
 #else
@@ -9643,7 +9666,7 @@ void Engine::load(const Options& o) {
             }
         }
     }
-    const int threads = opt_.threads > 0 ? opt_.threads : default_threads(opt_.stay_near);
+    const int threads = opt_.threads > 0 ? opt_.threads : default_threads(opt_.stay_near, hybrid_cpu_threads_cap());
     mind_memory();
     // the routed experts the CPU reads through the mapping: those the card does not have, as many as
     // Options::ram_experts_mib keeps
@@ -12532,7 +12555,8 @@ void Engine::activate_cold_pool(size_t slots, size_t alloc_bytes,
     std::vector<std::thread> threads;
     if (pool_threads_.empty()) {
         const int compute = workers_ ? workers_->threads()
-                                     : (opt_.threads > 0 ? opt_.threads : default_threads(opt_.stay_near));
+                                     : (opt_.threads > 0 ? opt_.threads
+                                                         : default_threads(opt_.stay_near, hybrid_cpu_threads_cap()));
         const int readers = std::clamp(usable_cpus() - compute, 2, 4);
         threads.reserve((size_t) readers);
         try {
