@@ -328,8 +328,9 @@ class FromARelease(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "STRATA_POLY_PREBUILT_URL"}
         url = subprocess.run([sys.executable, "-c", "import setup; print(setup.POLY_PREBUILT_URL)"], cwd=ROOT, env=env,
                              capture_output=True, text=True, check=True).stdout.strip()
+        # Petit Chonk: this repository is klarverk/PetitChonk, whose releases carry the engine with Mistral Small 4
         self.assertEqual(setup.release_of(url),
-                         ("https://api.github.com/repos/simplexai-labs/PolyStrata/releases", None))
+                         ("https://api.github.com/repos/klarverk/PetitChonk/releases", None))
 
     def test_the_published_sha256_is_checked_for_that_tag(self):
         sha = hashlib.sha256(self.zip.read_bytes()).hexdigest()

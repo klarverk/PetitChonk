@@ -1525,5 +1525,31 @@
     "43bdc1b0cb764b5531d320816fb6004245256a414bfd55f1fdb69e3db42eaa57"
    ]
   }
+ },
+ "mistral4/UD-Q4_K_M": {
+  "engine": "strata-poly",
+  "archs": [
+   "mistral4"
+  ],
+  "files": [
+   "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf",
+   "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00002-of-00003.gguf",
+   "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00003-of-00003.gguf"
+  ],
+  "repo": "unsloth/Mistral-Small-4-119B-2603-GGUF",
+  "pins": {
+   "Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf": [
+    7875616,
+    "fd3cc46082e4e64eb623eea4611b02583d1de4c20a59411bf1820925d5117dfe"
+   ],
+   "Mistral-Small-4-119B-2603-UD-Q4_K_M-00002-of-00003.gguf": [
+    49299298464,
+    "f357d8dc029824fa4515ae60d7a8b7e108546763614f16c00a1b4ea0cd94145c"
+   ],
+   "Mistral-Small-4-119B-2603-UD-Q4_K_M-00003-of-00003.gguf": [
+    24456006464,
+    "9dc960d67fb1ef23029d24878b4cf6c63b743ab26cf9137402549591bd770c50"
+   ]
+  }
  }
 }

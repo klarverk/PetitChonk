@@ -127,7 +127,9 @@ class EveryFamily(unittest.TestCase):
         import sys
         sys.path.insert(0, str(HERE.parent))
         import setup
-        poly = {f for f, d in setup.FAMILIES.items() if d.get("engine") == "poly"}
+        # Petit Chonk: mistral4 is not in the fixture. Its tool calls are not read (Petit Chonk P3: out of scope),
+        # so the round trips below do not apply; serve/test_mistral4.py covers its format
+        poly = {f for f, d in setup.FAMILIES.items() if d.get("engine") == "poly" and f != "mistral4"}
         self.assertEqual(set(FAMILIES), poly)
         self.assertEqual(set(MATRIX), poly)
 
