@@ -2640,9 +2640,10 @@ size_t Engine::vmm_map_wddm_guarded(Mapped& m, size_t target_bytes, size_t piece
         if (strata::platform::gpu_local_memory_budget(luid_, b, u, why) && b > 0)
             std::fprintf(stderr,
                          "strata-poly: WDDM budget %llu -> %llu MiB at %llu MiB used: not a cliff for this model; "
-                         "%s mapped inside the budget: %llu of %llu MiB used, arena=%zu MiB (margin=%zu MiB)\n",
+                         "%s mapped %s the budget: %llu of %llu MiB used, arena=%zu MiB (margin=%zu MiB)\n",
                          (unsigned long long) (drop_from_b >> 20), (unsigned long long) (drop_to_b >> 20),
-                         (unsigned long long) (drop_at_u >> 20), what, (unsigned long long) (u >> 20),
+                         (unsigned long long) (drop_at_u >> 20), what, u + margin_bytes <= b ? "inside" : "OVER",
+                         (unsigned long long) (u >> 20),
                          (unsigned long long) (b >> 20), m.mapped >> 20, margin_bytes >> 20);
     }
     return m.mapped > start_mapped ? m.mapped - start_mapped : 0;
