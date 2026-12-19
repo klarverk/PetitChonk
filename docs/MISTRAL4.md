@@ -17,6 +17,9 @@ option for faster writing: what it changes, and what was measured.
   routed experts are 70.6 GB (Q4_K, Q5_K and Q6_K).
 - **NVIDIA cards (CUDA).** Tested on Windows 11 with an RTX 5080 (16 GB) and 128 GB of RAM. The AMD (HIP), Intel
   (SYCL) and Apple (Metal) backends are neither built nor tested, and setup does not offer the model there.
+- **Two cards:** on a PC with two NVIDIA cards, setup splits the model's layers across both (`"gpu"` in the run
+  config). It answers that way, but the split's accuracy and speed are not checked: every figure on this page is
+  from one RTX 5080.
 - **The attention cache** is the model's compressed (latent) form, in FP16: 23,040 bytes per token of context
   (36 layers × 320 values × 2 bytes).
 - The engine picks this code from the GGUF's `general.architecture`, `mistral4`. The tokenizer is Mistral's Tekken
@@ -32,6 +35,9 @@ option for faster writing: what it changes, and what was measured.
 - An expert profile in the model's pack. The engine counts which experts are used, and keeps the most-used ones on
   the card at the next start.
 - Prompts read 1,024 tokens at a time.
+- On a CPU with performance and efficiency cores, a thread count: `--threads 13` on an i7-14700K (8 + 12 cores), as
+  1.1.0's setup wrote. Without `--threads`, the engine uses 70% of the logical CPUs for this model, 20 there. The
+  1.2.0 speed figures were measured that way; setup's 13 was not measured on 1.2.0.
 - No `--cache-bias` unless you choose one. Setup asks; off is the default (see [The cache bias](#the-cache-bias)).
 
 **Its estimates for this model** (setup's `--check` and its warnings):
@@ -73,15 +79,17 @@ any output of the port existed.
 - **The result:** `PASS` in all 10 run sets (70 runs). They cover whole, chunked and split prompts and
   token-by-token decoding, with the experts on the card or on the CPU, and CUDA graphs on or off. The worst
   statistic reached 0.468 of its threshold.
-- **On the release source,** after the merge with current PolyStrata, a re-check of 3 run sets under the same
-  frozen rules passed: worst 0.388.
+- **On 1.0.0's release source,** after its merge with PolyStrata `v0.1.45-poly.10`, a re-check of 3 run sets under
+  the same frozen rules passed: worst 0.388.
 - **1.0.0's ready-made engine** (the release asset, built for RTX 20–50) passed the same re-check: worst 0.429. On
   the CPU its outputs were byte-identical to the native build's in a spot check; on the GPU they differ slightly,
   as the re-check allows.
 - **1.1.0's ready-made engine** passed the same re-check with the cache bias off: worst 0.383.
+- **1.2.0's ready-made engine** passed the same re-check with the cache bias off, on the current PC (19 December
+  2026): worst 0.386. It reads prompts with upstream's own kernels, where the earlier engines used llama.cpp's.
 - **What this shows:** the port computes what llama.cpp computes, within llama.cpp's own spread, for this model
   file on these inputs, up to 16K tokens. It is closed-loop self-evaluation, not independent verification. Other
-  quantizations, cards, operating systems, sampling and longer contexts are not covered.
+  quantizations, cards, operating systems, sampling, longer contexts and the two-card split are not covered.
 
 ## Accuracy benchmarks
 
@@ -123,12 +131,47 @@ lm-evaluation-harness's formats at `v0.4.13`):
 
 ## Speed
 
-Writing speed is close to llama.cpp's: about the same on the first answer, 20–50% faster once its expert cache has
-warmed up. Reading long prompts is where it gains most, about 3×. Writing speed depends mostly on RAM bandwidth and
-VRAM: more of either helps.
+Writing speed depends mostly on RAM bandwidth and VRAM: more of either helps.
 
-One PC: RTX 5080 16 GB, i9-10850K, 128 GB of DDR4-3200 (XMP on), Windows 11, the `UD-Q4_K_M` file. Single runs,
-21 November 2026.
+### 1.2.0 on the current PC (19 December 2026)
+
+One PC: RTX 5080 16 GB on PCIe 5.0, i7-14700K (8 performance and 12 efficiency cores), 128 GB of DDR4-3200,
+Windows 11, NVIDIA driver 621.40, the `UD-Q4_K_M` file. The display ran on the CPU's own graphics, so the RTX 5080
+held nothing else. The PC's second card, an RTX 4070 SUPER, took no part.
+
+The test compares 1.2.0's ready-made engine with 1.1.0's:
+- each run is a fresh engine start that reads an 8,192-token prompt, then writes 257 tokens, with a 16K context,
+  `--lookup 0 --window 1`, a warm expert profile and the engine's default CPU threads (20 here);
+- both engines are made to write the same 257 tokens, the text 1.1.0 writes with the cache bias off, so the runs
+  compare speed on one text;
+- two runs per value, the two engines taking turns.
+
+Tokens per second:
+
+| Cache bias | Writing, 1.2.0 | Mean | Writing, 1.1.0 | Mean | 1.2.0 against 1.1.0 | Reading the prompt, 1.2.0 | 1.1.0 | Experts served from the card, 1.2.0 |
+|---|---|---|---|---|---|---|---|---|
+| off | 20.01 and 20.04 | 20.03 | 19.32 and 20.85 | 20.09 | 0.997 | 502.9, 508.4 | 411.1, 439.4 | 38% |
+| 0.25 | 25.11 and 25.48 | 25.30 | 27.17 and 26.01 | 26.59 | 0.951 | 503.0, 524.5 | 437.5, 427.6 | 55% |
+| 0.5 | 32.53 and 32.48 | 32.51 | 32.92 and 34.62 | 33.77 | 0.963 | 523.4, 509.8 | 427.4, 439.5 | 69% |
+
+- **Experts in VRAM:** 1.2.0 kept 758 of the 4,608 routed experts on the card, 1.1.0 751.
+- **Reading prompts** is about 20% faster in 1.2.0: 502.9–524.5 tokens/s against 411.1–439.5. 1.2.0 reads prompts
+  with upstream's own kernels.
+- **The cache bias on this text:** 0.25 wrote 1.26× and 0.5 wrote 1.62× as fast as off. With the bias on, both
+  engines write a text the bias would not have chosen. So these figures are not comparable with
+  [1.1.0's own test](#the-cache-bias) (1.36× and 2.0× on the earlier PC, where each setting wrote its own text).
+- **How precise it is:** two runs per value. 1.1.0's two runs with the bias off differ by 8%, so differences of a
+  few percent are within the noise.
+- **Not measured on 1.2.0:** setup's `--threads 13`, the two-card split, the display on the RTX 5080, longer prompts
+  and contexts, llama.cpp, and other PCs.
+
+### Release 1.0.0 on the earlier PC (21 November 2026)
+
+Writing speed was close to llama.cpp's: about the same on the first answer, 20–50% faster once its expert cache had
+warmed up. Reading long prompts was where it gained most, about 3×.
+
+The earlier PC: RTX 5080 16 GB on PCIe 3.0, i9-10850K, 128 GB of DDR4-3200 (XMP on), Windows 11, the `UD-Q4_K_M`
+file. Single runs, 21 November 2026. They were not measured again for later releases.
 - **Petit Chonk:** the release engine with the run config setup writes. Each prompt length is one engine start: a
   cold request (just started, with a fresh expert profile, so the cache holds experts chosen without knowing which
   are used most), then three warm ones on other text.
@@ -204,9 +247,9 @@ measurements below.
 
 ### Speed of the release engine (23 November 2026)
 
-This is the engine in the 1.1.0 download, on the PC in [Speed](#speed), with `UD-Q4_K_M`. The test is the speed
-test of the measurements below: an 8,192-token prompt, then 257 tokens written. The exploration build's runs from
-22 November are listed beside it.
+This is the engine in the 1.1.0 download, on the earlier PC (in [Speed](#speed)), with `UD-Q4_K_M`. For 1.2.0 on
+the current PC, see [Speed](#speed). The test is the speed test of the measurements below: an 8,192-token prompt,
+then 257 tokens written. The exploration build's runs from 22 November are listed beside it.
 
 | Cache bias | Release engine, writing tokens/s | Mean | Speed against off | Exploration build, 22 November | Experts served from the card |
 |---|---|---|---|---|---|
@@ -231,9 +274,10 @@ test of the measurements below: an 8,192-token prompt, then 257 tokens written. 
 
 ### What was measured (22 November 2026)
 
-These measurements ran on the PC in [Speed](#speed), with an exploration build of 1.1.0's engine source: 1.0.0's
-source plus the cache-bias change, built natively, not the release engine (its speed is in the section above). One
-run used 1.0.0's native build instead, as noted where it appears. Each test's rule was fixed before it ran.
+These measurements ran on the earlier PC (in [Speed](#speed)), with an exploration build of 1.1.0's engine source:
+1.0.0's source plus the cache-bias change, built natively, not the release engine (its speed is in the section
+above). One run used 1.0.0's native build instead, as noted where it appears. Each test's rule was fixed before it
+ran.
 
 Which experts are on the card depends on what the engine has read, so steered runs do not repeat byte for byte. The
 tests compare by statistics. The speed figures are single runs.

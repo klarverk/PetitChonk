@@ -109,7 +109,7 @@ size stops it before the download starts.
 release file. If GitHub cannot say (offline, rate limit), setup warns and installs anyway. `STRATA_SKIP_SHA256=1` switches the
 check off, and it is never on by default.
 
-**Getting PolyStrata.** It comes from a git clone or the source zip of `simplexai-labs/PolyStrata`, so the first install
+**Getting Petit Chonk.** It comes from a git clone or the source zip of `klarverk/PetitChonk`, so the first install
 trusts HTTPS and that repository ([SECURITY.md](../.github/SECURITY.md#installing-from-this-repository)).
 The Strata project's one-line Terminal install is not part of PolyStrata.
 
