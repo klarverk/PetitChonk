@@ -13,11 +13,21 @@ that the version numbers describe is:
 - the run-config format;
 - `strata-poly`'s command-line options.
 
-## [Unreleased]
+## [1.2.0] - 2026-12-19
 
 Upstream base moved to PolyStrata `v0.2.20-poly.16`,
 [`bb3381bda362cfac82dd15ae5ff791f95672f9ce`](https://github.com/simplexai-labs/PolyStrata/commit/bb3381bda362cfac82dd15ae5ff791f95672f9ce),
 merged in two steps: first upstream's `d0f2640d0`, where the engine's files moved, then the tag.
+
+### Updating from 1.1.0
+
+Run `UPDATE.bat` in your Petit Chonk folder, as before. It gets this version and moves your settings and engine
+into `terminal\`. It installs the 1.2.0 engine and keeps 1.1.0's in `terminal\engine-poly\.previous`, for setup's
+`--rollback-engine`. The server's address and port, the model name and the cache bias stay as they were. The start
+script that setup writes is now in `terminal\`.
+
+This was tried on one PC. A 1.1.0 install with the cache bias at 0.25 was updated from a local copy of this
+repository, then answered both test chats on the 1.2.0 engine.
 
 ### Changed
 
@@ -27,12 +37,23 @@ merged in two steps: first upstream's `d0f2640d0`, where the engine's files move
   Small 4, and `START-HERE.bat` alone starts the installed model, or on a first run shows the menu.
 - The Mistral Small 4 tools moved to `terminal/tools/mistral4/`, and their tests to `terminal/tools/`.
 - `strata-poly` reads prompts with upstream's own kernels; 1.1.0 used llama.cpp's. The accuracy check against
-  llama.cpp is to be run again on them before a release.
+  llama.cpp passed on the 1.2.0 engine: worst statistic 0.386 of its threshold, against 0.383 for 1.1.0's engine. On
+  the current test PC, 1.2.0 reads prompts about 20% faster than 1.1.0's engine, and writes at 95–100% of its speed.
 - Two defaults for Mistral Small 4 only, so that it keeps about as many experts in VRAM, and as many CPU threads, as
   in 1.1.0:
   - a drop in Windows' VRAM budget while the expert cache is mapped is not taken as upstream's "WDDM VRAM cliff";
     the mapping still stays inside the budget;
-  - with no `--threads`, 70% of the logical CPUs. Upstream caps a hybrid CPU lower: 13 of an i7-14700K's 28.
+  - with no `--threads`, 70% of the logical CPUs: 20 of an i7-14700K's 28, where upstream caps a hybrid CPU at 13.
+    Setup still writes `--threads 13` into the run config on such a CPU, as 1.1.0's setup did. So this default
+    applies only to runs without setup's config.
+- The name in the web app's header, Petit Chonk, links to this repository, `klarverk/PetitChonk`, with the title
+  "Petit Chonk on GitHub" in all 12 languages.
+- `.github/SECURITY.md` is upstream's current text with Petit Chonk's way to report a vulnerability, and names this
+  repository for installs. `docs/SAFETY.md` names it too.
+- Two setup messages that are new in this upstream version point at this repository. One tells a copy not made with
+  git to download `main.zip`; the other is the fallback that names the releases page.
+- The README and `docs/MISTRAL4.md` give 1.2.0's speed and accuracy on the current test PC. The earlier figures are
+  kept, labelled with the PC and release they come from.
 
 ## [1.1.0] - 2026-11-23
 
